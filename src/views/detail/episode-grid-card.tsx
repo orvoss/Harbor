@@ -10,6 +10,7 @@ import { Poster } from "@/components/poster";
 import type { Meta } from "@/lib/cinemeta";
 import { prefetchSegments } from "@/lib/skip-intro";
 import { formatAirDate } from "@/lib/dates";
+import { distinctAbsolute } from "@/lib/episode-absolute";
 import { useT } from "@/lib/i18n";
 import { bidiIsolate } from "@/lib/bidi";
 import { useView } from "@/lib/view";
@@ -92,6 +93,8 @@ export function EpisodeGridCard({
     >
       <button
         data-ep={g.number}
+        data-heatmap-season={g.heatmapSeason}
+        data-heatmap-episode={g.heatmapEpisode}
         data-no-card-ring
         onClick={() => g.play({ resume: partial })}
         onContextMenu={ctx}
@@ -144,6 +147,7 @@ export function EpisodeGridCard({
             {bidiIsolate(
               g.seasonLabel ? `${g.seasonLabel} · E${episodeNumber}` : `E${episodeNumber}`,
             )}
+            {absoluteLabel(g, episodeNumber, t) ? ` · ${absoluteLabel(g, episodeNumber, t)}` : ""}
             {g.runtime ? ` · ${bidiIsolate(t("{n} min", { n: g.runtime }))}` : ""}
             {airDate ? ` · ${bidiIsolate(airDate)}` : ""}
           </span>
@@ -241,6 +245,11 @@ function StatusTag({
   return null;
 }
 
+function absoluteLabel(g: GridEpisode, episodeNumber: number, t: T): string | null {
+  const abs = distinctAbsolute(g.absoluteNumber, episodeNumber);
+  return abs != null ? bidiIsolate(t("Abs E{n}", { n: abs })) : null;
+}
+
 export function EpisodePreview({
   meta,
   g,
@@ -310,6 +319,7 @@ export function EpisodePreview({
         <span className="flex items-center gap-1.5 text-[11.5px] text-ink-subtle">
           <span className="font-semibold text-ink-muted">
             {bidiIsolate(`${seasonLabel} · E${episodeNumber}`)}
+            {absoluteLabel(g, episodeNumber, t) ? ` · ${absoluteLabel(g, episodeNumber, t)}` : ""}
           </span>
           {g.airDate && (
             <>

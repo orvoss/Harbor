@@ -1,7 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, type Dispatch, type SetStateAction } from "react";
+import type { PdfViewSettings } from "@/lib/ebook/pdf-view-settings";
 import type { EBookChapter, EBookChapterContent } from "@/lib/ebook/providers";
 import { useT } from "@/lib/i18n";
 import { useProfiles } from "@/lib/profiles";
+import { useView } from "@/lib/view";
 import { HarborReader, type EBookReaderVolume } from "./harbor-reader";
 
 function textDirection(text: string): "ltr" | "rtl" {
@@ -21,6 +23,8 @@ export function EBookReader({
   error,
   volumes,
   onSelectChapter,
+  pdfView,
+  onPdfViewChange,
   onClose,
 }: {
   bookId: string;
@@ -33,19 +37,21 @@ export function EBookReader({
   error?: string;
   volumes: EBookReaderVolume[];
   onSelectChapter: (chapter: EBookChapter) => void;
+  pdfView: PdfViewSettings;
+  onPdfViewChange: Dispatch<SetStateAction<PdfViewSettings>>;
   onClose: () => void;
 }) {
   const t = useT();
   const { activeId } = useProfiles();
+  const { topKind, setChromeHidden } = useView();
   const profile = activeId ?? "default";
   const direction = textDirection(content?.text ?? "");
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent("harbor:immersive", { detail: true }));
-    return () => {
-      window.dispatchEvent(new CustomEvent("harbor:immersive", { detail: false }));
-    };
-  }, []);
+    if (topKind !== "ebook") return;
+    setChromeHidden(true);
+    return () => setChromeHidden(false);
+  }, [topKind, setChromeHidden]);
 
   if (!content || error) {
     return (
@@ -81,6 +87,8 @@ export function EBookReader({
       direction={direction}
       volumes={volumes}
       onSelectChapter={onSelectChapter}
+      pdfView={pdfView}
+      onPdfViewChange={onPdfViewChange}
       onClose={onClose}
     />
   );

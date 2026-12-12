@@ -1385,8 +1385,6 @@ const settings: Record<string, string> = {
   "My library": "Thư viện của tôi",
   Anticipated: "Được mong đợi",
   "Custom calendar": "Lịch tùy chỉnh",
-  "Harbor checks harborcommunity.site for new versions and installs them in place. Nothing installs until you choose to, and a dismissed update never nags you again.":
-    "Harbor kiểm tra phiên bản mới trên harborcommunity.site và cài đặt trực tiếp. Không có gì được cài đặt cho đến khi bạn chọn, và bản cập nhật đã bỏ qua sẽ không nhắc lại.",
   "Library, watch progress, and addon collection sync from this account.":
     "Thư viện, tiến độ xem và bộ sưu tập tiện ích bổ sung được đồng bộ từ tài khoản này.",
   "Export your entire Harbor setup to a single file, then restore it on a new computer or keep it as a backup. Everything is included except your Stremio sign-in.":
@@ -1506,6 +1504,7 @@ const settings: Record<string, string> = {
   "HDR display mode": "Chế độ hiển thị HDR",
   "Keeps Harbor embedded but lifts the HDR video onto its own opaque plane with the controls floating above, so Windows shows true HDR without the brightness slider dimming it. Needs HDR-to-SDR tonemapping off.":
     "Vẫn nhúng Harbor nhưng đưa video HDR lên một lớp hiển thị riêng, không trong suốt, với các nút điều khiển nổi phía trên, để Windows hiển thị HDR thực mà không bị thanh trượt độ sáng làm tối. Cần tắt Ánh xạ tông màu HDR sang SDR.",
+  "Legacy compatibility option": "Tùy chọn tương thích cũ",
   "Line-free video mode": "Chế độ video không viền sáng",
   "Forces a compatibility present mode that removes a thin bright line some monitors show at the screen edge. Side effects: 4K playback can drop to a slideshow and HDR content looks dimmer (this mode bypasses the HDR display path). Leave OFF unless you see that line. Restart playback to apply.":
     "Buộc dùng chế độ hiển thị tương thích để loại bỏ đường sáng mảnh mà một số màn hình hiển thị ở mép. Tác dụng phụ: phát 4K có thể giật như trình chiếu và nội dung HDR trông tối hơn (chế độ này bỏ qua đường dẫn hiển thị HDR). Chỉ BẬT nếu bạn thấy đường sáng đó. Khởi động lại quá trình phát để áp dụng.",
@@ -1718,8 +1717,6 @@ const settings: Record<string, string> = {
     "Lưu ý: nếu Stremio cũng được cài đặt, Windows có thể hỏi ứng dụng cần dùng trong lần đầu mở liên kết stremio://. Chọn Harbor để đặt làm mặc định.",
   "stremio:// links now open in the Stremio app. Harbor will only install when you trigger it from inside Harbor.":
     "Liên kết stremio:// hiện sẽ mở trong ứng dụng Stremio. Harbor chỉ cài đặt khi bạn kích hoạt từ trong Harbor.",
-  "Checking harborcommunity.site for a newer build.":
-    "Đang kiểm tra bản dựng mới hơn trên harborcommunity.site.",
   "Downloading {pct}%": "Đang tải xuống {pct}%",
   "Downloaded. Ready to install and restart.": "Đã tải xuống. Sẵn sàng cài đặt và khởi động lại.",
   "Installing. Harbor will restart.": "Đang cài đặt. Harbor sẽ khởi động lại.",

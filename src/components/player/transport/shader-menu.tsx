@@ -2,11 +2,13 @@ import { Check, Layers } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ANIME4K_MODES } from "@/lib/player/anime4k-modes";
 import { SHADER_CATALOG } from "@/lib/player/shader-catalog";
-import type { Anime4kChoice } from "@/views/player/hooks/use-anime4k";
+import { smartPictureOn, type Anime4kChoice } from "@/views/player/hooks/use-anime4k";
 import { useSettings } from "@/lib/settings";
 import { useT } from "@/lib/i18n";
 import { useMenuSide } from "../menu-side";
+import { SmartPictureMenu, useSmartPictureRunning } from "./smart-picture-menu";
 import { Tooltip } from "./tooltip";
+import { KeyChips } from "./hotkey-label";
 import { watchOutsideMouseDown } from "@/lib/player/overlay-dismiss";
 
 const A4K_OPTIONS: Array<{ id: Anime4kChoice; label: string }> = [
@@ -47,12 +49,17 @@ export function ShaderMenu({
 
   const shaderMap = settings.playerShaders ?? {};
   const installed = SHADER_CATALOG.filter((e) => shaderMap[e.id]?.dir);
+  const smartOn = smartPictureOn(settings);
+  const smartRunning = useSmartPictureRunning();
+  // Smart picture replaces the upscalers and sharpeners; tone mapping still runs.
+  const listed = smartOn ? installed.filter((e) => e.stage === "tonemap") : installed;
 
-  if (!anime4kAvailable && installed.length === 0) return null;
+  if (!smartOn && !anime4kAvailable && installed.length === 0) return null;
 
   const a4kActive = mode !== "auto" && mode !== "off";
   const activeCount =
-    (a4kActive ? 1 : 0) + installed.filter((e) => shaderMap[e.id]?.enabled).length;
+    (smartOn ? (smartRunning ? 1 : 0) : a4kActive ? 1 : 0) +
+    listed.filter((e) => shaderMap[e.id]?.enabled).length;
   const accent = open || activeCount > 0;
 
   const toggleShader = (id: string) => {
@@ -62,7 +69,7 @@ export function ShaderMenu({
 
   return (
     <div ref={wrap} className="relative">
-      <Tooltip label={t("Shaders")}>
+      <Tooltip label={t("Shaders")} hidden={open}>
         <button
           onClick={() => {
             if (!open) measure();
@@ -93,10 +100,12 @@ export function ShaderMenu({
       {open && (
         <div className="fixed end-14 bottom-[150px] max-h-[calc(100vh-174px)] w-[340px] max-w-[calc(100vw-72px)] overflow-y-auto rounded-md bg-elevated shadow-[0_10px_30px_-12px_rgba(0,0,0,0.6)] animate-menu-pop">
           <div className="p-2">
-            {anime4kAvailable && (
+            {smartOn && <SmartPictureMenu mode={mode} onMode={onMode} />}
+            {!smartOn && anime4kAvailable && (
               <>
-                <div className="px-3 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-ink-subtle">
-                  {t("Anime4K")}
+                <div className="flex items-center justify-between gap-2 px-3 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-ink-subtle">
+                  <span>{t("Anime4K")}</span>
+                  <KeyChips ids={["playerAnime4kToggle"]} />
                 </div>
                 <div className="mb-1 flex flex-col gap-0.5">
                   {A4K_OPTIONS.map((o) => {
@@ -112,20 +121,24 @@ export function ShaderMenu({
                         }`}
                       >
                         <span className={sel ? "font-medium" : ""}>{t(o.label)}</span>
-                        {sel && <Check size={15} strokeWidth={2.6} className="text-accent" />}
+                        <span className="flex items-center gap-2">
+                          {o.id === "auto" && <KeyChips ids={["playerAnime4kOn"]} />}
+                          {o.id === "off" && <KeyChips ids={["playerAnime4kOff"]} />}
+                          {sel && <Check size={15} strokeWidth={2.6} className="text-accent" />}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
               </>
             )}
-            {installed.length > 0 ? (
+            {listed.length > 0 ? (
               <>
                 <div className="px-3 pt-1.5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-ink-subtle">
                   {t("Installed shaders")}
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  {installed.map((e) => {
+                  {listed.map((e) => {
                     const st = shaderMap[e.id];
                     const on = !!st?.enabled;
                     const variantLabel =
@@ -161,7 +174,7 @@ export function ShaderMenu({
                   })}
                 </div>
               </>
-            ) : (
+            ) : smartOn ? null : (
               <div className="px-3 py-2 text-[11.5px] leading-snug text-ink-subtle">
                 {t("Install more shaders in Settings, Shaders to switch between them here.")}
               </div>

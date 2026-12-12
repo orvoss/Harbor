@@ -9,6 +9,8 @@ import { XrayOverlay } from "@/components/player/xray/xray-overlay";
 import { BufferingIndicator } from "@/components/player/buffering-indicator";
 import { P2pStatusChip } from "@/components/player/p2p-status-chip";
 import type { VolumeHudPosition, VolumeIndicatorState } from "@/components/player/volume-indicator";
+import type { ActionIndicatorState } from "@/components/player/action-indicator";
+import type { SpeedIndicatorState } from "@/components/player/speed-indicator";
 import type { ParentalCategory } from "@/lib/providers/harbor-imdb";
 import type { PlayerBridge, PlayerSnapshot } from "@/lib/player/bridge";
 import { writePlayerPrefs } from "@/lib/player-prefs";
@@ -29,6 +31,7 @@ import { Toaster } from "@/views/addons/toaster";
 import type { ToastInfo } from "@/views/addons/addons-types";
 import type { usePlayerCast } from "./hooks/use-player-cast";
 import type { useTextSync } from "./hooks/use-text-sync";
+import type { PlayerExtras } from "@/components/player/transport/player-extras";
 
 type Room = ComponentProps<typeof RoomLayer>;
 type Shell = ComponentProps<typeof ShellLayer>;
@@ -44,6 +47,7 @@ export type PlayerOverlayLayersProps = {
   // is suppressed and BpTenFootLayer renders the replacement. Never both. Two
   // transports on two independent timers shipped that way once.
   tenFoot: boolean;
+  playerExtras: PlayerExtras;
   snap: PlayerSnapshot;
   engine: "html5" | "mpv";
   src: PlayerSrc;
@@ -52,13 +56,21 @@ export type PlayerOverlayLayersProps = {
   subShowInPip: boolean;
   subAssNative: boolean;
   showStats: boolean;
+  mpvDetailedStats?: boolean;
+  statsPage?: 0 | 1 | 2 | 3 | 4 | 5;
+  onStatsPageChange?: (page: 0 | 1 | 2 | 3 | 4 | 5) => void;
+  onCloseStats?: () => void;
+  showConsole?: boolean;
+  onCloseConsole?: () => void;
   showShortcuts: boolean;
   closeShortcuts: () => void;
   holdSpeedActive: boolean;
   subtitleOffsetSec: number | null;
   volumeIndicator: VolumeIndicatorState;
   volumeHudPosition: VolumeHudPosition;
-  videoFillPill: string | null;
+  speedIndicator: SpeedIndicatorState;
+  speedHudPosition: VolumeHudPosition;
+  actionIndicator: ActionIndicatorState;
   subDropToast: string | null;
   pipMode: boolean;
   drawMode: boolean;
@@ -69,6 +81,7 @@ export type PlayerOverlayLayersProps = {
   toggleFullscreen: () => void;
   onVolumeWheel: (deltaY: number) => void;
   onVolumeFeedback: (volume: number, muted: boolean) => void;
+  onSpeedFeedback: (rate: number) => void;
   holdSpeed: HoldSpeed;
   isLocalSrc: boolean;
   sourceFailed: boolean;
@@ -149,6 +162,8 @@ export type PlayerOverlayLayersProps = {
   participants: Room["participants"];
   hostClientId: Room["hostClientId"];
   syncState: Room["syncState"];
+  participantStatus: Room["participantStatus"];
+  participantOffset: Room["participantOffset"];
   avatarsVisible: boolean;
   presenceMap: Room["presenceMap"];
   participantLocations: Room["participantLocations"];
@@ -157,6 +172,8 @@ export type PlayerOverlayLayersProps = {
   avatarsHidden: boolean;
   chat: Room["chat"];
   sendChat: Room["sendChat"];
+  onReact: Room["onReact"];
+  reactions: Room["reactions"];
   chromeVisible: boolean;
   chatCorner: Room["chatCorner"];
   chatHidden: boolean;
@@ -173,6 +190,11 @@ export type PlayerOverlayLayersProps = {
   switcherOpen: boolean;
   foreignNotice: Room["foreignNotice"];
   onDismissForeign: () => void;
+  syncNotice: Room["syncNotice"];
+  onKeepWatching?: () => void;
+  activityNotice: Room["activityNotice"];
+  autoStartAt: Room["autoStartAt"];
+  onCancelAutoStart: () => void;
   streamPillVariant: Pill["variant"] | null;
   mpvEmbedWindowsActive: boolean;
   setStreamCheckOpen: (v: boolean) => void;
@@ -204,6 +226,8 @@ export type PlayerOverlayLayersProps = {
   syncToast: ToastInfo | null;
   onSyncPlayPause: () => void;
   homeServerQualityControl?: Shell["homeServerQualityControl"];
+  // Push top-centered HUD cards below the lock control only when that control is showing.
+  avoidTopLock?: boolean;
 };
 
 export const PlayerOverlayLayers = memo(function PlayerOverlayLayers(p: PlayerOverlayLayersProps) {
@@ -230,13 +254,21 @@ export const PlayerOverlayLayers = memo(function PlayerOverlayLayers(p: PlayerOv
         subShowInPip={p.subShowInPip}
         subAssNative={p.subAssNative}
         showStats={p.showStats}
+        mpvDetailedStats={p.mpvDetailedStats}
+        statsPage={p.statsPage}
+        onStatsPageChange={p.onStatsPageChange}
+        onCloseStats={p.onCloseStats}
+        showConsole={p.showConsole}
+        onCloseConsole={p.onCloseConsole}
         showShortcuts={p.showShortcuts}
         onCloseShortcuts={p.closeShortcuts}
         holdSpeedActive={p.holdSpeedActive}
         subtitleOffsetSec={p.subtitleOffsetSec}
         volumeIndicator={p.volumeIndicator}
         volumeHudPosition={p.volumeHudPosition}
-        videoFillPill={p.videoFillPill}
+        speedIndicator={p.speedIndicator}
+        speedHudPosition={p.speedHudPosition}
+        actionIndicator={p.actionIndicator}
         subDropToast={p.subDropToast}
         contentAdvisory={p.contentAdvisory}
         contentAdvisoryPosition={contentAdvisoryPosition}
@@ -246,6 +278,7 @@ export const PlayerOverlayLayers = memo(function PlayerOverlayLayers(p: PlayerOv
         }}
         onEnterSync={p.onEnterSync}
         chromeVisible={p.showChrome}
+        avoidTopLock={p.avoidTopLock}
       />
       <CastLayer
         chromeVisible={p.showChrome}
@@ -253,6 +286,8 @@ export const PlayerOverlayLayers = memo(function PlayerOverlayLayers(p: PlayerOv
         src={p.src}
         durationSec={p.snap.durationSec}
         hasActiveSub={p.snap.subtitleTracks.some((t) => t.selected)}
+        audioTracks={p.snap.audioTracks}
+        subtitleTracks={p.snap.subtitleTracks}
         onPickAnother={p.pickAnother}
       />
       <DragClickStage
@@ -425,7 +460,9 @@ export const PlayerOverlayLayers = memo(function PlayerOverlayLayers(p: PlayerOv
           onOpenDvr={p.openDvr}
           sleep={p.sleep}
           onVolumeFeedback={p.onVolumeFeedback}
+          onSpeedFeedback={p.onSpeedFeedback}
           homeServerQualityControl={p.homeServerQualityControl}
+          extras={p.playerExtras}
         />
       )}
 
@@ -447,6 +484,8 @@ export const PlayerOverlayLayers = memo(function PlayerOverlayLayers(p: PlayerOv
         clientId={p.clientId}
         hostClientId={p.hostClientId}
         syncState={p.syncState}
+        participantStatus={p.participantStatus}
+        participantOffset={p.participantOffset}
         avatarsVisible={p.avatarsVisible}
         presenceMap={p.presenceMap}
         participantLocations={p.participantLocations}
@@ -455,6 +494,8 @@ export const PlayerOverlayLayers = memo(function PlayerOverlayLayers(p: PlayerOv
         avatarsHidden={p.avatarsHidden}
         chat={p.chat}
         sendChat={p.sendChat}
+        onReact={p.onReact}
+        reactions={p.reactions}
         chromeVisible={p.chromeVisible}
         chatCorner={p.chatCorner}
         chatHidden={p.chatHidden}
@@ -473,6 +514,12 @@ export const PlayerOverlayLayers = memo(function PlayerOverlayLayers(p: PlayerOv
         onFindCloser={p.pickAnother}
         foreignNotice={p.foreignNotice}
         onDismissForeign={p.onDismissForeign}
+        syncNotice={p.syncNotice}
+        onKeepWatching={p.onKeepWatching}
+        activityNotice={p.activityNotice}
+        belowStreamCheck={!!p.streamPillVariant && !p.switcherOpen}
+        autoStartAt={p.autoStartAt}
+        onCancelAutoStart={p.onCancelAutoStart}
       />
 
       {p.streamPillVariant && !p.switcherOpen && (

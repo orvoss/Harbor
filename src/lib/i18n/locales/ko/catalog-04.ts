@@ -484,6 +484,7 @@ const catalog04: Record<string, string> = {
   "Get Harbor for desktop": "데스크톱용 Harbor 받기",
   "Get SVP (free)": "SVP 받기(무료)",
   "Get Started": "시작하기",
+  "Get a free key at sub.wyzie.io/redeem": "sub.wyzie.io/redeem에서 무료 키 받기",
   "Get a free key at opensubtitles.com": "opensubtitles.com에서 무료 키 받기",
   "Get a free key at subdl.com": "subdl.com에서 무료 키 받기",
   "Get a free key at themoviedb.org": "themoviedb.org에서 무료 키 받기",
@@ -580,6 +581,9 @@ const catalog04: Record<string, string> = {
   "Grown-ups only": "성인 전용",
   Guest: "게스트",
   "Guests pick their own source": "게스트가 각자 소스 선택",
+  "Chat history": "채팅 기록",
+  "Keep chat history open": "채팅 기록 계속 열어 두기",
+  "Shows earlier messages over the video": "이전 메시지를 동영상 위에 표시합니다",
   Guide: "가이드",
   "Guide address": "가이드 주소",
   "Guide data only": "가이드 데이터만",
@@ -655,8 +659,6 @@ const catalog04: Record<string, string> = {
   "Harbor checks automatically every few hours.": "Harbor는 몇 시간마다 자동으로 확인합니다.",
   "Harbor checks harborcommunity.site for new versions and installs them in place.":
     "Harbor가 harborcommunity.site에서 새 버전을 확인하고 현재 위치에 설치합니다.",
-  "Harbor checks harborcommunity.site for new versions and installs them in place. Nothing installs until you choose to, and a dismissed update never nags you again.":
-    "Harbor는 harborcommunity.site에서 새 버전을 확인하고 현재 위치에 설치합니다. 사용자가 선택하기 전에는 아무것도 설치되지 않으며, 무시한 업데이트는 다시 알리지 않습니다.",
   "Harbor could not find these": "Harbor가 다음 항목을 찾지 못했습니다",
   "Harbor could not open its web server. Try again, or set this up on the TV.":
     "Harbor에서 웹 서버를 열 수 없습니다. 다시 시도하거나 TV에서 설정하세요.",

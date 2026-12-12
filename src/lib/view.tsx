@@ -147,6 +147,10 @@ export type PlayerSrc = {
 };
 
 export type PlayerStreamRef = {
+  /** Selection intent that chose this source; retries reuse it verbatim. */
+  selection?: import("./streams/selection").SelectionContext;
+  /** The provider's verified identity for the file this source serves. */
+  fileIdentity?: import("./streams/selection").FileIdentity;
   /** Exact media filename selected after local/torrent/debrid resolution. */
   resolvedFilename?: string | null;
   infoHash?: string | null;
@@ -299,8 +303,14 @@ type ViewValue = {
   openMatchDetail: (game: SportsGame, eventGames?: SportsGame[]) => void;
   view: View;
   setView: (v: View) => void;
-  openSettings: (section?: SettingsSection) => void;
-  settingsSectionRequest: { section: SettingsSection | null; nonce: number };
+  /** `anchor` is the title of the Section or SettingGroup to scroll to, so a link lands on its setting. */
+  openSettings: (section?: SettingsSection, tab?: string, anchor?: string) => void;
+  settingsSectionRequest: {
+    section: SettingsSection | null;
+    tab?: string;
+    anchor?: string;
+    nonce: number;
+  };
   topKind: Frame["kind"];
   topPath: string;
   rootFrame: Frame;
@@ -870,7 +880,12 @@ export function ViewProvider({ children }: { children: ReactNode }) {
     }, false);
   }, [setNavStack]);
 
-  const [sectionReq, setSectionReq] = useState<{ section: SettingsSection | null; nonce: number }>({
+  const [sectionReq, setSectionReq] = useState<{
+    section: SettingsSection | null;
+    tab?: string;
+    anchor?: string;
+    nonce: number;
+  }>({
     section: null,
     nonce: 0,
   });
@@ -1010,8 +1025,8 @@ export function ViewProvider({ children }: { children: ReactNode }) {
   );
 
   const openSettings = useCallback(
-    (section?: SettingsSection) => {
-      setSectionReq((r) => ({ section: section ?? null, nonce: r.nonce + 1 }));
+    (section?: SettingsSection, tab?: string, anchor?: string) => {
+      setSectionReq((r) => ({ section: section ?? null, tab, anchor, nonce: r.nonce + 1 }));
       setNavStack((s) => {
         const t = s[s.length - 1];
         if (t.kind === "settings") return s;
@@ -1824,6 +1839,12 @@ function targetForSnap(el: HTMLElement, snap: ScrollSnapshot, allowFallback = tr
   return snap.fallback >= 0 ? snap.fallback : null;
 }
 
+// A page that opens at a saved position scrolls by itself at first: the position is put back, and the
+// browser keeps its anchor while rows replace their placeholders. Counted as a gesture, that would
+// hold the new page's cards back to one per frame.
+const OPENING_MS = 1000;
+const SCROLL_INPUT = ["wheel", "pointerdown", "touchstart"] as const;
+
 export function useScrollMemory(
   key: string,
   ref: RefObject<HTMLElement | null>,
@@ -1857,6 +1878,7 @@ export function useScrollMemory(
     // A fresh page or a saved top position needs no layout read during the commit.
     const initialHeight = initialSnap && !startsAtTop ? el.clientHeight : undefined;
     let restoring = initialSnap != null;
+    let gesturesFrom = restoring && !startsAtTop ? performance.now() + OPENING_MS : 0;
     let following = followLayout && restoring && !startsAtTop;
     const previousOverflowAnchor = following ? el.style.overflowAnchor : "";
     let followSettleId: number | undefined;
@@ -1924,6 +1946,7 @@ export function useScrollMemory(
     };
 
     const cancelFollow = () => {
+      gesturesFrom = 0;
       stopFollowing();
       restoring = false;
       cancelSettle();
@@ -2038,8 +2061,13 @@ export function useScrollMemory(
       saveNow();
     };
 
+    const endOpening = () => {
+      gesturesFrom = 0;
+      window.removeEventListener("keydown", endOpening, true);
+    };
+
     const onScroll = () => {
-      noteScrollActivity();
+      noteScrollActivity(performance.now() >= gesturesFrom);
       if (restoring || parked) return;
       lastScrollAt = performance.now();
       saveTimer ??= window.setTimeout(saveAfterScroll, 200);
@@ -2052,6 +2080,11 @@ export function useScrollMemory(
     const ro = new ResizeObserver(onResize);
     ro.observe(el);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
+    if (gesturesFrom > 0) {
+      for (const type of SCROLL_INPUT) el.addEventListener(type, endOpening, { passive: true });
+      // A page that follows its layout listens for keys already.
+      if (!following) window.addEventListener("keydown", endOpening, true);
+    }
     if (following) {
       // Let sections replace their loading placeholders without WebView picking
       // a different scroll anchor. Release the viewport on input or after layout settles.
@@ -2084,6 +2117,8 @@ export function useScrollMemory(
       reveal();
       ro.disconnect();
       el.removeEventListener("scroll", onScroll);
+      for (const type of SCROLL_INPUT) el.removeEventListener(type, endOpening);
+      endOpening();
     };
   }, [
     active,

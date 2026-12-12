@@ -15,6 +15,13 @@ import musicPlaylists from "./music-playlists";
 import musicPossible from "./music-possible";
 import musicLegal from "./music-legal";
 const music: Record<string, string> = {
+  "music.connections.diagnosticsHelp":
+    "トラブルシューティング用に現在の再生情報と最近の診断イベントをコピーします。",
+  "music.recovery.copyDiagnostics": "再生診断をコピー",
+  "music.recovery.diagnosticsCopied": "再生診断をコピーしました。",
+  "music.recovery.diagnosticsFailed":
+    "診断情報をコピーできませんでした。下にレポートが表示された場合は手動でコピーしてください。",
+  "music.recovery.diagnosticsCollecting": "再生診断を収集中...",
   "music.xxl.newer": "新しいクラス",
   "music.xxl.older": "過去のクラス",
   ...musicMiku,
@@ -292,6 +299,7 @@ const music: Record<string, string> = {
   "music.tab.forYou": "おすすめ",
   "music.tab.explore": "見つける",
   "music.tab.library": "ライブラリ",
+  "music.tab.sources": "ソース",
   "music.search.scopeAll": "すべてのソース",
   "music.hero.startCta": "ソースを管理",
   "music.footer.sourceCount": "{total}件中{connected}件が接続済み",
@@ -488,6 +496,7 @@ const music: Record<string, string> = {
   "Lyrics earlier": "歌詞を早める",
   "Lyrics later": "歌詞を遅らせる",
   "Finding lyrics": "歌詞を検索中",
+  "Unsynced lyrics": "同期されていない歌詞",
   "No lyrics for this track": "この曲の歌詞はありません",
   Karaoke: "カラオケ",
   Fullscreen: "全画面表示",

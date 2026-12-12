@@ -117,7 +117,11 @@ import { MediaServerBrand, mediaServerProviderName } from "@/components/media-se
 import { useTitleMediaServers } from "@/hooks/use-title-media-servers";
 import { localPlayerSrc } from "@/lib/local-library/player-src";
 import { resolveLocalPlayVersions } from "@/lib/local-library/playback";
-import { openLocalVersions } from "@/lib/player/local-versions-modal";
+import {
+  getLocalVersions,
+  openLocalVersions,
+  subscribeLocalVersions,
+} from "@/lib/player/local-versions-modal";
 import { mediaServerConnections } from "@/lib/media-server/connections";
 import { mediaServerItems } from "@/lib/media-server/index-store";
 import { matchingServerItems, serverPlayableCopies } from "@/lib/media-server/selectors";
@@ -204,10 +208,22 @@ import { TrailerOverlay } from "./detail/trailer-overlay";
 import { DetailHeroTrailer } from "./detail/detail-hero-trailer";
 import { useScrollUpTrailer } from "./detail/use-scroll-up-trailer";
 import { prefetchTrailerDownload, resolveTrailerQuality } from "@/lib/trailer";
-import { mergeTrailerCandidates } from "@/lib/trailer-candidates";
+import { discardIdleTrailerVideo } from "@/lib/trailer-video";
+import { resolveTrailerCandidates } from "@/lib/trailer-resolver";
+import { notifyTrackerStatusChanged } from "@/lib/tracker-status-events";
 import { SeriesEpisodes } from "./detail/series-episodes";
+import { nextEpisodeAfter } from "@/lib/series-episodes";
 import { CinemetaEpisodes } from "./detail/cinemeta-episodes";
 import { AnimeEpisodes } from "./detail/anime-episodes";
+import { animeSeasonKey } from "./detail/anime-episodes/anime-season-key";
+import { EpisodeHeatmap, type EpisodeHeatmapEpisodeInfo } from "./detail/episode-heatmap";
+import {
+  animeWatchedImdbKeys,
+  type AnimeWatchedRow,
+  type ManualWatchedKeys,
+} from "./detail/episode-heatmap-utils";
+import type { HeatmapJump } from "./detail/episode-heatmap-jump";
+import { useHarborEpisodeRatings } from "./detail/use-episode-imdb-ratings";
 import type { SeasonArt, SeasonArtSelection } from "./detail/anime-episodes/anime-season-art";
 import { EpisodeGridSkeleton } from "./detail/episode-grid-skeleton";
 import { MovieEntrySkeleton } from "./detail/movie-entry-skeleton";
@@ -240,6 +256,7 @@ import { searchAnime } from "@/lib/search";
 import { useTraktRelated } from "@/lib/providers/trakt-related";
 
 const NO_METAS: Meta[] = [];
+const EMPTY_RATINGS_MAP: ReadonlyMap<string, number> = new Map();
 
 function parseYear(v: string | number | undefined | null): number {
   if (v == null) return 0;
@@ -273,11 +290,12 @@ if (typeof document !== "undefined") {
 }
 
 function FadeInUp({ children }: { children: ReactNode }) {
-  return <div className="harbor-fade-in-up">{children}</div>;
+  return <div className="relative z-[1] harbor-fade-in-up">{children}</div>;
 }
 
 type DetailViewProps = {
   meta: Meta;
+  active: boolean;
   liveContext?: boolean;
   episodeHint?: { season: number; episode: number };
 };
@@ -293,6 +311,7 @@ export function DetailView(props: DetailViewProps) {
 
 function DetailContent({
   meta,
+  active,
   liveContext = false,
   episodeHint,
   scrollRef,
@@ -308,6 +327,10 @@ function DetailContent({
   >(null);
   const [seasonSynopsisSource, setSeasonSynopsisSource] = useState<string | undefined>();
   const [animeEpisodes, setAnimeEpisodes] = useState<KitsuEpisode[]>([]);
+  const [animeHeatmapRatingState, setAnimeHeatmapRatingState] = useState<{
+    scope: string;
+    ratings: Map<string, number>;
+  }>(() => ({ scope: "", ratings: new Map() }));
   const [animeUnavailable, setAnimeUnavailable] = useState<string | null>(null);
   const [animeRetry, setAnimeRetry] = useState<{ id: string; attempt: number }>({
     id: "",
@@ -325,6 +348,22 @@ function DetailContent({
     requiresOwner: boolean;
   }>({ id: null, requiresOwner: false });
   const seasonCanonicalId = seasonTrackerSelection.id;
+  const onAnimeHeatmapRatings = useCallback(
+    (resolved: ReadonlyMap<string, number>) => {
+      setAnimeHeatmapRatingState((previous) => {
+        let changed = false;
+        const next =
+          previous.scope === meta.id ? new Map(previous.ratings) : new Map<string, number>();
+        for (const [coordinate, rating] of resolved) {
+          if (next.get(coordinate) === rating) continue;
+          next.set(coordinate, rating);
+          changed = true;
+        }
+        return changed || previous.scope !== meta.id ? { scope: meta.id, ratings: next } : previous;
+      });
+    },
+    [meta.id],
+  );
   const onSeasonCanonicalEntry = useCallback((id: string | null, requiresOwner: boolean) => {
     setSeasonTrackerSelection((prev) =>
       prev.id === id && prev.requiresOwner === requiresOwner ? prev : { id, requiresOwner },
@@ -424,7 +463,11 @@ function DetailContent({
   const sourceText = useMetadataSourceValues({ authKey, meta, detail, settings });
   const episodeSource = useEpisodeSource({ authKey, meta, detail, settings });
   const [loading, setLoading] = useState(true);
-  const [trailerOpen, setTrailerOpen] = useState(false);
+  const [manualTrailer, setManualTrailer] = useState<
+    { kind: "hero" } | { kind: "gallery"; id: string } | null
+  >(null);
+  const [pendingPlayRequests, setPendingPlayRequests] = useState(0);
+  const localVersions = useSyncExternalStore(subscribeLocalVersions, getLocalVersions);
   const [scores, setScores] = useState<OmdbScores | null>(null);
   const [cinemetaRating, setCinemetaRating] = useState<string | null>(null);
   const [harborImdbRating, setHarborImdbRating] = useState<string | null>(null);
@@ -442,12 +485,14 @@ function DetailContent({
     setNavStack,
     openPicker,
     openPlayer,
+    player,
     openFilter,
     promoteMetaToRoot,
     openMeta,
     openManga,
     metaHasSeasonScroll,
   } = useView();
+  const playerOpen = !!player;
   useTvdbCastFallback(meta, detail, detectedKitsu, setDetail);
   const { snapshot: roomSnapshot, claimHost } = useTogether();
   const { isConnected: traktConnected } = useTrakt();
@@ -618,35 +663,64 @@ function DetailContent({
   const addonNative = liveContext || isAddonNativeMeta(meta);
   const capstanMeta = useCapstanDetail(meta);
   const capstanCanonicalId = capstanMeta?.canonicalId ?? null;
-  const trailerCandidates = useMemo(() => {
-    const fromMeta = [
-      ...(meta.trailerStreams?.map((trailer) => trailer.ytId) ?? []),
-      ...(meta.trailers?.map((trailer) => trailer.source) ?? []),
-    ].filter((id): id is string => !!id);
-    const fromFranchise = franchise
-      .flatMap((entry) => entry.meta.trailerStreams ?? [])
-      .map((trailer) => trailer.ytId)
-      .filter((id): id is string => !!id);
-    const hasTmdbTrailers =
-      animeIdentity && !prioritizeMetadataAddons && (detail?.trailerVideos?.length ?? 0) > 0;
-    return mergeTrailerCandidates(
-      ...(hasTmdbTrailers
-        ? [detail?.trailerCandidates]
-        : animeIdentity
-          ? [detail?.trailerCandidates, sourceText.trailerCandidates, fromMeta, fromFranchise]
-          : [sourceText.trailerCandidates, detail?.trailerCandidates, fromMeta, fromFranchise]),
-    );
-  }, [
-    animeIdentity,
-    prioritizeMetadataAddons,
-    sourceText.trailerCandidates,
-    detail?.trailerCandidates,
-    detail?.trailerVideos,
-    meta.trailerStreams,
-    meta.trailers,
-    franchise,
-  ]);
+  const trailerRequest = useMemo(
+    () => ({
+      meta,
+      tmdbKey: settings.tmdbKey,
+      options: {
+        candidateIds: [
+          ...(sourceText.trailerCandidates ?? []),
+          ...(detail?.trailerCandidates ?? []),
+        ],
+        excludedIds: (detail?.extraVideos ?? [])
+          .filter((video) => !/^(Trailer|Teaser)$/i.test(video.type))
+          .map((video) => video.ytId),
+        aliases: [detail?.originalTitle, detail?.title].filter((name): name is string => !!name),
+        year: detail?.year,
+      },
+    }),
+    [
+      meta,
+      settings.tmdbKey,
+      sourceText.trailerCandidates,
+      detail?.trailerCandidates,
+      detail?.extraVideos,
+      detail?.originalTitle,
+      detail?.title,
+      detail?.year,
+    ],
+  );
+  const [resolvedTrailers, setResolvedTrailers] = useState<{
+    request: typeof trailerRequest;
+    ids: string[];
+  } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    resolveTrailerCandidates(
+      trailerRequest.meta,
+      trailerRequest.tmdbKey,
+      trailerRequest.options,
+    ).then((ids) => {
+      if (alive) setResolvedTrailers({ request: trailerRequest, ids });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [trailerRequest]);
+  const trailerCandidates =
+    resolvedTrailers?.request === trailerRequest ? resolvedTrailers.ids : [];
   const trailerCandidate = trailerCandidates[0] ?? null;
+  useEffect(() => {
+    if (playerOpen) discardIdleTrailerVideo();
+  }, [playerOpen]);
+  const manualTrailerId = manualTrailer?.kind === "hero" ? trailerCandidate : manualTrailer?.id;
+  const backgroundTrailerPaused =
+    !active || !!manualTrailerId || pendingPlayRequests > 0 || localVersions.open;
+  const openHeroTrailer = useCallback(() => setManualTrailer({ kind: "hero" }), []);
+  const openGalleryTrailer = useCallback(
+    (id: string) => setManualTrailer({ kind: "gallery", id }),
+    [],
+  );
   const prefetchTrailer = useCallback(() => {
     if (trailerCandidate) {
       prefetchTrailerDownload(trailerCandidate, resolveTrailerQuality(settings.trailerQuality));
@@ -655,8 +729,8 @@ function DetailContent({
 
   useScrollUpTrailer(
     scrollRef,
-    settings.scrollUpTrailer && !!trailerCandidate && !trailerOpen,
-    useCallback(() => setTrailerOpen(true), []),
+    settings.scrollUpTrailer && !!trailerCandidate && !backgroundTrailerPaused,
+    openHeroTrailer,
   );
   const actionRowRef = useRef<HTMLDivElement | null>(null);
   const actionStage = useHeroActionOverflow(actionRowRef, [meta.id]);
@@ -1142,6 +1216,8 @@ function DetailContent({
                   curSeasonObj.episodeCount > 0;
                 let nextSeason = latest.season;
                 let nextEpisode = latest.episode + 1;
+                // Only the season's episode count proves a next episode exists; at the finale or with an unknown count keep the finished checkpoint.
+                let hasNextEpisode = hasSeasonBoundary;
 
                 if (
                   hasSeasonBoundary &&
@@ -1151,28 +1227,33 @@ function DetailContent({
                   const nextSeasonObj = detail?.seasons?.find(
                     (s) => s.seasonNumber === latest.season! + 1,
                   );
-                  if (nextSeasonObj) {
+                  // A season summary without a known episode count does not prove its episode 1 exists yet.
+                  if (nextSeasonObj && (nextSeasonObj.episodeCount ?? 0) > 0) {
                     nextSeason = nextSeasonObj.seasonNumber;
                     nextEpisode = 1;
+                  } else {
+                    hasNextEpisode = false;
                   }
                 }
 
-                const immediateInProgress = matches.find(
-                  (m) => m.season === nextSeason && m.episode === nextEpisode,
-                );
-                if (
-                  immediateInProgress &&
-                  (immediateInProgress.progress_seconds || 0) <
-                    (immediateInProgress.duration_seconds || 1) * 0.9
-                ) {
-                  latest = immediateInProgress;
-                } else {
-                  latest = {
-                    ...latest,
-                    season: nextSeason,
-                    episode: nextEpisode,
-                    progress_seconds: 0,
-                  };
+                if (hasNextEpisode) {
+                  const immediateInProgress = matches.find(
+                    (m) => m.season === nextSeason && m.episode === nextEpisode,
+                  );
+                  if (
+                    immediateInProgress &&
+                    (immediateInProgress.progress_seconds || 0) <
+                      (immediateInProgress.duration_seconds || 1) * 0.9
+                  ) {
+                    latest = immediateInProgress;
+                  } else {
+                    latest = {
+                      ...latest,
+                      season: nextSeason,
+                      episode: nextEpisode,
+                      progress_seconds: 0,
+                    };
+                  }
                 }
               }
             }
@@ -1829,6 +1910,89 @@ function DetailContent({
       : capstanMeta
         ? capstanMeta.kind === "series"
         : meta.type === "series";
+  const seriesWatchedVer = useSyncExternalStore(
+    subscribeManualWatched,
+    manualWatchedVersion,
+    manualWatchedVersion,
+  );
+  const heatmapImdbId =
+    detail?.imdbId ??
+    animeEpisodes.find((episode) => episode.imdbId)?.imdbId ??
+    (meta.id.startsWith("tt") ? meta.id : null);
+  const episodeHeatmapRatings = useHarborEpisodeRatings(heatmapImdbId);
+  const embeddedAnimeHeatmapRatings = useMemo(() => {
+    const ratings = new Map<string, number>();
+    for (const episode of animeEpisodes) {
+      const season = episode.imdbSeason;
+      const number = episode.imdbEpisode;
+      const rating = episode.rating;
+      if (
+        !episode.ratingIsImdb ||
+        season == null ||
+        number == null ||
+        typeof rating !== "number" ||
+        !Number.isFinite(rating) ||
+        rating <= 0 ||
+        rating > 10
+      ) {
+        continue;
+      }
+      ratings.set(`${season}:${number}`, rating);
+    }
+    return ratings;
+  }, [animeEpisodes]);
+  // Anime parts can have separate IMDb entries. The episode view already
+  // resolves those ratings through Harbor, so retain its verified coordinates
+  // instead of asking a different source or guessing a season mapping.
+  const animeHeatmapRatings =
+    animeHeatmapRatingState.scope === meta.id ? animeHeatmapRatingState.ratings : EMPTY_RATINGS_MAP;
+  const heatmapRatings = useMemo(
+    () =>
+      isAnime
+        ? new Map([
+            ...episodeHeatmapRatings,
+            ...embeddedAnimeHeatmapRatings,
+            ...animeHeatmapRatings,
+          ])
+        : episodeHeatmapRatings,
+    [isAnime, episodeHeatmapRatings, embeddedAnimeHeatmapRatings, animeHeatmapRatings],
+  );
+  const [heatmapJump, setHeatmapJump] = useState<HeatmapJump | null>(null);
+  const jumpToHeatmapEpisode = useCallback((season: number, episode: number) => {
+    setHeatmapJump((previous) => ({ season, episode, nonce: (previous?.nonce ?? 0) + 1 }));
+  }, []);
+  const heatmapWatchedEpisodes = useMemo(() => {
+    const anchorIds = [detail?.imdbId, detail?.id != null ? String(detail.id) : null];
+    if (!isAnime) {
+      const manual = manualEpisodeKeys(meta.id, anchorIds);
+      const watched = new Set(manual.watched);
+      for (const key of manual.unwatched) watched.delete(key);
+      return watched;
+    }
+    // Anime rows are marked under their own Harbor entry and the provider's numbering, while the
+    // heatmap cells use IMDb numbering. Report each loaded row under its IMDb coordinate instead
+    // of reading the raw keys, which also hold a `1:<number>` compatibility key per marked row.
+    const manualByOwner = new Map<string, ManualWatchedKeys>();
+    const rows: AnimeWatchedRow[] = [];
+    for (const episode of animeEpisodes) {
+      const owner = episode.sourceMetaId ?? meta.id;
+      if (!manualByOwner.has(owner)) {
+        manualByOwner.set(owner, manualEpisodeKeys(owner, owner === meta.id ? anchorIds : []));
+      }
+      rows.push({
+        owner,
+        season: animeSeasonKey(episode),
+        episode: episode.number,
+        imdbSeason: episode.imdbSeason ?? episode.seasonNumber,
+        imdbEpisode: episode.imdbEpisode ?? episode.number,
+        imdbMapped: episode.imdbSeason != null && episode.imdbEpisode != null,
+      });
+    }
+    return animeWatchedImdbKeys(rows, manualByOwner);
+  }, [animeEpisodes, detail?.id, detail?.imdbId, isAnime, meta.id, seriesWatchedVer]);
+  const heatmapWatchedComplete =
+    heatmapRatings.size > 0 &&
+    [...heatmapRatings.keys()].every((coordinate) => heatmapWatchedEpisodes.has(coordinate));
   // A plugin's own episodes are the ones that actually stream, so a resolved record may describe
   // the title but must not take the list away from the player. It only supplies the list when the
   // provider offered none.
@@ -1842,6 +2006,34 @@ function DetailContent({
   const episodeListTvId = episodeListDetail?.id ?? 0;
   const episodeVideos =
     episodeSource?.kind === "addon" ? episodeSource.videos : cinemetaFull?.videos;
+  const heatmapEpisodeInfo = useMemo(() => {
+    const info = new Map<string, EpisodeHeatmapEpisodeInfo>();
+    for (const episode of animeEpisodes) {
+      const season = episode.imdbSeason ?? episode.seasonNumber;
+      const number = episode.imdbEpisode ?? episode.number;
+      if (season == null || number == null) continue;
+      info.set(`${season}:${number}`, {
+        title: episode.title,
+        thumbnail: episode.thumbnail,
+        fallbackThumbnail: episode.thumbnailFallback,
+        released: episode.airdate,
+        runtime: episode.length,
+      });
+    }
+    for (const episode of episodeVideos ?? []) {
+      if (episode.season == null || episode.episode == null) continue;
+      const key = `${episode.season}:${episode.episode}`;
+      const existing = info.get(key);
+      info.set(key, {
+        title: existing?.title ?? episode.title ?? episode.name,
+        thumbnail: existing?.thumbnail ?? episode.thumbnail,
+        fallbackThumbnail: existing?.fallbackThumbnail ?? episode.thumbnail,
+        released: existing?.released ?? episode.released ?? episode.firstAired,
+        runtime: existing?.runtime ?? episode.runtime,
+      });
+    }
+    return info;
+  }, [animeEpisodes, episodeVideos]);
   // An addon's own videos are the episode source for its native anime entries.
   // Without this, type "anime" has no Kitsu identity and the page shows no list.
   const addonEpisodeList = addonNative && (episodeVideos?.length ?? 0) > 0;
@@ -1881,6 +2073,7 @@ function DetailContent({
             meta.name,
             cinemetaFull?.name,
             detail?.originalTitle,
+            ...(detail?.altTitles ?? []),
             ...(meta.alternateTitles ?? []),
           ].filter(
             (candidate): candidate is string =>
@@ -1911,6 +2104,7 @@ function DetailContent({
       detail?.releaseDate,
       detail?.year,
       detail?.originalTitle,
+      detail?.altTitles,
       detail?.originalLanguage,
       cinemetaFull?.name,
       cinemetaFull?.releaseInfo,
@@ -1982,6 +2176,7 @@ function DetailContent({
       )
     )
       revert();
+    notifyTrackerStatusChanged();
     try {
       requireMediaActionSuccess(result);
     } catch (cause) {
@@ -1994,11 +2189,6 @@ function DetailContent({
     }
   };
 
-  const seriesWatchedVer = useSyncExternalStore(
-    subscribeManualWatched,
-    manualWatchedVersion,
-    manualWatchedVersion,
-  );
   const localCwVer = useSyncExternalStore(subscribeLocalCw, localCwVersion, localCwVersion);
   const prevSeriesWatchedVerRef = useRef(seriesWatchedVer);
   const stremioVideosRef = useRef<{ imdb: string; videos: NonNullable<Meta["videos"]> } | null>(
@@ -2139,12 +2329,25 @@ function DetailContent({
       candidates.push(nuvioEpisodeProgress);
     }
 
+    const now = Date.now();
     const orderedVideos = (cinemetaFull?.videos ?? [])
-      .map((v) => ({ season: v.season ?? 1, episode: v.episode ?? v.number ?? 0 }))
-      .filter((v) => v.season >= 1 && v.episode >= 1)
+      .map((v) => ({
+        season: v.season ?? 1,
+        episode: v.episode ?? v.number ?? 0,
+        released: v.released ?? v.firstAired,
+      }))
+      .filter((v) => {
+        if (v.season < 1 || v.episode < 1) return false;
+        const at = v.released ? Date.parse(v.released) : NaN;
+        // An announced but unreleased episode is not resumable yet.
+        return !Number.isFinite(at) || at <= now;
+      })
+      .map(({ season, episode }) => ({ season, episode }))
       .sort((a, b) => a.season - b.season || a.episode - b.episode);
     const orderedFromDetail: Array<{ season: number; episode: number }> = [];
-    if (orderedVideos.length === 0 && detail?.seasons) {
+    // Counts are a fallback only when no video list exists; rebuilding from counts would bring back an unaired listed episode.
+    const hasVideoMetadata = (cinemetaFull?.videos?.length ?? 0) > 0;
+    if (!hasVideoMetadata && detail?.seasons) {
       for (const s of detail.seasons) {
         if (s.seasonNumber >= 1 && s.episodeCount) {
           for (let ep = 1; ep <= s.episodeCount; ep++) {
@@ -2199,6 +2402,7 @@ function DetailContent({
           { season: top.season, episode: top.episode },
           allOrdered,
           stremioWatched,
+          isAnime,
         );
       }
 
@@ -2219,7 +2423,7 @@ function DetailContent({
         if (highestWatchedIdx >= 0 && highestWatchedIdx + 1 < allOrdered.length) {
           return allOrdered[highestWatchedIdx + 1];
         }
-        return { season: top.season, episode: top.episode };
+        // A stored checkpoint missing from the metadata list (an S01E11 hint) is not playable; fall through to the metadata-backed branches.
       }
     }
 
@@ -2287,6 +2491,15 @@ function DetailContent({
     [playMeta.videos, cinemetaFull?.videos],
   );
 
+  const trackPlaybackLaunch = useCallback(async (launch: () => Promise<void>) => {
+    setPendingPlayRequests((pending) => pending + 1);
+    try {
+      await launch();
+    } finally {
+      setPendingPlayRequests((pending) => pending - 1);
+    }
+  }, []);
+
   const smartPlay = useCallback(
     async (forcePicker = false) => {
       if (inSession) claimHost(true);
@@ -2322,23 +2535,24 @@ function DetailContent({
           openPlayer(localPlayerSrc(local[0], isAnime, episode));
           return;
         }
-        const playServer = (copy: (typeof serverCopies)[number]) => {
+        const playServer = async (copy: (typeof serverCopies)[number]) => {
           const connection = connections.find((entry) => entry.id === copy.connectionId);
           const item = serverItems.find(
             (entry) => entry.connectionId === copy.connectionId && entry.id === copy.itemId,
           );
           if (!connection || !item) return;
-          void createMediaServerPlayerSrc({
+          const src = await createMediaServerPlayerSrc({
             meta: playMeta,
             imdbId: identity.imdbId,
             episode,
             connection,
             item,
             versionId: copy.version.id,
-          }).then(openPlayer);
+          });
+          openPlayer(src);
         };
         if (decision.kind === "home-server") {
-          playServer(decision.copy);
+          await playServer(decision.copy);
           return;
         }
         if (decision.kind === "chooser") {
@@ -2348,7 +2562,7 @@ function DetailContent({
             entries: local,
             onPlayLocal: (entry) => openPlayer(localPlayerSrc(entry, isAnime, episode)),
             serverCopies,
-            onPlayServer: playServer,
+            onPlayServer: (copy) => trackPlaybackLaunch(() => playServer(copy)),
             onStream: stream,
           });
           return;
@@ -2391,46 +2605,72 @@ function DetailContent({
           const tb = b.updated_at ? Date.parse(b.updated_at) : 0;
           return tb - ta;
         });
-        let matched = matches[0];
-        if (
-          matched &&
-          typeof matched.season === "number" &&
-          typeof matched.episode === "number" &&
-          matched.season >= 1 &&
-          matched.episode >= 1
-        ) {
+        const now = Date.now();
+        const hasVideoMetadata = (cinemetaFull?.videos?.length ?? 0) > 0;
+        const metadataEpisodes = (cinemetaFull?.videos ?? []).flatMap((video) => {
+          const season = video.season ?? 0;
+          const episode = video.episode ?? video.number ?? 0;
+          if (season < 1 || episode < 1) return [];
+          const releasedRaw = video.released ?? video.firstAired;
+          const released = releasedRaw ? Date.parse(releasedRaw) : NaN;
+          // An announced but unreleased episode is not playable yet.
+          return Number.isFinite(released) && released > now ? [] : [{ season, episode }];
+        });
+        const coordsOf = (row: (typeof matches)[number]) =>
+          typeof row.season === "number" &&
+          typeof row.episode === "number" &&
+          row.season >= 1 &&
+          row.episode >= 1
+            ? { season: row.season, episode: row.episode }
+            : null;
+        const isListed = (coords: { season: number; episode: number }) =>
+          !hasVideoMetadata ||
+          metadataEpisodes.some((e) => e.season === coords.season && e.episode === coords.episode);
+        // A cloud row can hint at a missing episode: with metadata only a released listed episode plays, without it only a row the user started.
+        let matched: (typeof matches)[number] | undefined;
+        if (hasVideoMetadata) {
+          matched = matches.find((row) => {
+            const coords = coordsOf(row);
+            return coords != null && isListed(coords) && (row.progress_seconds || 0) > 0;
+          });
+          matched ??= matches.find((row) => {
+            const coords = coordsOf(row);
+            return coords != null && isListed(coords);
+          });
+        } else {
+          matched = matches.find((row) => {
+            const coords = coordsOf(row);
+            return coords != null && (row.progress_seconds || 0) > 0;
+          });
+        }
+        let launchCoords = matched ? coordsOf(matched) : null;
+        if (matched && launchCoords) {
           const dur = matched.duration_seconds || 1;
           const isFinished = matched.progress_seconds > dur * 0.9;
           if (isFinished) {
-            const subsequent = matches.find((m) => {
-              if (
-                m.season == null ||
-                m.episode == null ||
-                matched.season == null ||
-                matched.episode == null
-              )
-                return false;
-              return (
-                m.season > matched.season ||
-                (m.season === matched.season && m.episode > matched.episode)
-              );
-            });
-            if (
-              subsequent &&
-              typeof subsequent.season === "number" &&
-              typeof subsequent.episode === "number"
-            ) {
-              matched = subsequent;
+            // Only the real episode list proves another episode exists; without it only a later row the user started may stand in, never episode + 1.
+            if (hasVideoMetadata) {
+              const next = nextEpisodeAfter(metadataEpisodes, launchCoords);
+              if (next) launchCoords = next;
             } else {
-              matched = { ...matched, episode: matched.episode + 1 };
+              const subsequent = matches.find((m) => {
+                const coords = coordsOf(m);
+                return (
+                  coords != null &&
+                  (coords.season > launchCoords!.season ||
+                    (coords.season === launchCoords!.season &&
+                      coords.episode > launchCoords!.episode)) &&
+                  (m.progress_seconds || 0) > 0
+                );
+              });
+              const next = subsequent ? coordsOf(subsequent) : null;
+              if (next) launchCoords = next;
             }
           }
-          const launchSeason = matched.season ?? 1;
-          const launchEpisode = matched.episode ?? 1;
           await launch({
-            season: launchSeason,
-            episode: launchEpisode,
-            name: episodeName(launchSeason, launchEpisode),
+            season: launchCoords.season,
+            episode: launchCoords.episode,
+            name: episodeName(launchCoords.season, launchCoords.episode),
           });
           return;
         }
@@ -2462,6 +2702,29 @@ function DetailContent({
           if (item) break;
         }
       }
+      // Last resort: the first released episode; a list with only future episodes has nothing playable, so air dates still apply.
+      const releasedNow = Date.now();
+      const firstReleased = (cinemetaFull?.videos ?? [])
+        .map((video) => ({
+          season: video.season ?? 0,
+          episode: video.episode ?? video.number ?? 0,
+          released: video.released ?? video.firstAired,
+        }))
+        .filter((video) => {
+          if (video.season < 1 || video.episode < 1) return false;
+          const at = video.released ? Date.parse(video.released) : NaN;
+          return !Number.isFinite(at) || at <= releasedNow;
+        })
+        .sort((a, b) => a.season - b.season || a.episode - b.episode)[0];
+      if (firstReleased) {
+        await launch({
+          season: firstReleased.season,
+          episode: firstReleased.episode,
+          name: episodeName(firstReleased.season, firstReleased.episode),
+        });
+        return;
+      }
+      if ((cinemetaFull?.videos?.length ?? 0) > 0) return;
       await launch({ season: 1, episode: 1, name: episodeName(1, 1) });
     },
     [
@@ -2483,6 +2746,7 @@ function DetailContent({
       meta.id,
       detail?.imdbId,
       episodeName,
+      trackPlaybackLaunch,
     ],
   );
   const animeResumeTarget =
@@ -2739,8 +3003,8 @@ function DetailContent({
           ) : (
             <div className="absolute inset-0 animate-pulse bg-white/[0.02]" />
           )}
-          {settings.detailTrailerAutoplay && trailerCandidate && (
-            <DetailHeroTrailer candidateIds={trailerCandidates} paused={trailerOpen} />
+          {!playerOpen && settings.detailTrailerAutoplay && trailerCandidate && (
+            <DetailHeroTrailer candidateIds={trailerCandidates} paused={backgroundTrailerPaused} />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/55 via-45% to-transparent" />
           <div className="absolute inset-0 bg-gradient-to-r rtl:bg-gradient-to-l from-canvas/85 via-canvas/35 to-transparent" />
@@ -2818,16 +3082,16 @@ function DetailContent({
                 className={`mt-9 flex ${awardsInDescription ? "" : "w-full max-w-full "}items-center gap-3 [&>*]:shrink-0`}
               >
                 {upcoming ? (
-                  <UpcomingCta detail={detail} onTry={() => smartPlay()} />
+                  <UpcomingCta detail={detail} onTry={() => trackPlaybackLaunch(smartPlay)} />
                 ) : (
                   <PlayModeHint>
                     <button
                       {...playOnTrigger}
                       data-tv-initial-focus
-                      onClick={() => smartPlay(false)}
+                      onClick={() => trackPlaybackLaunch(smartPlay)}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        void smartPlay(true);
+                        void trackPlaybackLaunch(() => smartPlay(true));
                       }}
                       className="flex h-12 items-center gap-2.5 rounded-full bg-ink px-7 text-[15px] font-semibold text-canvas transition-all duration-300 hover:scale-[1.03] active:scale-[0.98]"
                     >
@@ -2927,7 +3191,7 @@ function DetailContent({
                       })
                     }
                     hasTrailer={!!trailerCandidate}
-                    onTrailer={() => setTrailerOpen(true)}
+                    onTrailer={openHeroTrailer}
                     canDownload={meta.type === "movie"}
                     showWatched={settings.showWatchedButton && meta.type === "movie"}
                     watchedMark={watchedMark}
@@ -2943,6 +3207,7 @@ function DetailContent({
                         : null
                     }
                     anilist={isAnime && animeTrackerId ? { harborId: animeTrackerId } : null}
+                    mal={animeIdentity && animeTrackerId ? { harborId: animeTrackerId } : null}
                     pmdb={
                       listTrackerId
                         ? {
@@ -3033,7 +3298,7 @@ function DetailContent({
                       <HoverTooltip label={t("Watch trailer")} align="center" className="shrink-0">
                         <button
                           type="button"
-                          onClick={() => setTrailerOpen(true)}
+                          onClick={openHeroTrailer}
                           onPointerEnter={prefetchTrailer}
                           onFocus={prefetchTrailer}
                           aria-label={t("Watch trailer")}
@@ -3060,6 +3325,12 @@ function DetailContent({
                     onClick={() =>
                       requestShareToDm({
                         type: "title",
+                        mediaType:
+                          meta.type === "movie"
+                            ? "movie"
+                            : isAnime || meta.type === "anime"
+                              ? "anime"
+                              : "series",
                         id: meta.id,
                         title: title || meta.name,
                         poster: poster || undefined,
@@ -3150,6 +3421,8 @@ function DetailContent({
                 tmdbTvId={detail?.tmdbTvId}
                 tmdbSeasons={detail?.seasons}
                 seasonPosters={sourceText.seasonPosters ?? detail?.seasonPosters}
+                onHeatmapRatings={onAnimeHeatmapRatings}
+                heatmapJump={heatmapJump}
               />
             </FadeInUp>
           )}
@@ -3204,6 +3477,7 @@ function DetailContent({
                     ? "tmdb"
                     : undefined
               }
+              heatmapJump={heatmapJump}
             />
           </FadeInUp>
         )}
@@ -3236,10 +3510,12 @@ function DetailContent({
                 synopsisOrder={sourceText.chains?.seasonSynopsis}
                 onSeasonSynopsisSource={setSeasonSynopsisSource}
                 imdbId={detail?.imdbId ?? (meta.id.startsWith("tt") ? meta.id : null)}
+                heatmapJump={heatmapJump}
                 videos={episodeVideos}
                 stremioWatched={stremioWatched}
                 resumeSeason={lastPlay?.season}
                 resumeEpisode={lastPlay?.episode}
+                scrollRef={scrollRef}
               />
             </FadeInUp>
           )}
@@ -3448,8 +3724,8 @@ function DetailContent({
                   detail={detail}
                   trailerCandidates={trailerCandidates}
                   title={title}
-                  logo={logo}
                   metaId={meta.id}
+                  onPlayTrailer={openGalleryTrailer}
                 />
               ),
             });
@@ -3558,6 +3834,32 @@ function DetailContent({
               ),
             });
           }
+          if (isSeries || isAnime) {
+            railSections.push({
+              key: "episodeHeatmap",
+              label: t("Episode Heatmap"),
+              minHeight: 180,
+              node: (
+                <EpisodeHeatmap
+                  ratings={heatmapRatings}
+                  imdbId={heatmapImdbId}
+                  showTitle={title || meta.name}
+                  episodeInfo={heatmapEpisodeInfo}
+                  watchedComplete={heatmapWatchedComplete}
+                  watchedEpisodes={heatmapWatchedEpisodes}
+                  tmdbKey={isAnime ? undefined : settings.tmdbKey}
+                  tvId={isAnime ? undefined : episodeListTvId}
+                  runtimeScope={meta.id}
+                  useTmdbRuntime={
+                    !isAnime &&
+                    episodeSource?.kind !== "tvdb" &&
+                    (settings.episodeOrderProvider === "tmdb" || !settings.tvdbKey)
+                  }
+                  onScrollToEpisode={jumpToHeatmapEpisode}
+                />
+              ),
+            });
+          }
 
           if (railSections.length === 0) return null;
           return <DetailLayoutEditor sections={railSections} />;
@@ -3570,13 +3872,13 @@ function DetailContent({
         )}
       </div>
       <BackToTop scrollRef={scrollRef} />
-      {trailerOpen && trailerCandidate && (
+      {manualTrailerId && (
         <TrailerOverlay
-          id={trailerCandidate}
-          candidateIds={trailerCandidates}
+          id={manualTrailerId}
+          candidateIds={manualTrailer?.kind === "hero" ? trailerCandidates : undefined}
           title={title}
           logo={logo}
-          onClose={() => setTrailerOpen(false)}
+          onClose={() => setManualTrailer(null)}
         />
       )}
       {dropConfirmOpen && (

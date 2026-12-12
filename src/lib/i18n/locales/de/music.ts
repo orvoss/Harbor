@@ -15,6 +15,13 @@ import musicPlaylists from "./music-playlists";
 import musicPossible from "./music-possible";
 import musicLegal from "./music-legal";
 const music: Record<string, string> = {
+  "music.connections.diagnosticsHelp":
+    "Kopiere aktuelle Wiedergabeinformationen und kürzliche Diagnoseereignisse zur Fehlerbehebung.",
+  "music.recovery.copyDiagnostics": "Wiedergabediagnose kopieren",
+  "music.recovery.diagnosticsCopied": "Wiedergabediagnose kopiert.",
+  "music.recovery.diagnosticsFailed":
+    "Diagnose konnte nicht kopiert werden. Wenn unten ein Bericht erscheint, kopiere ihn manuell.",
+  "music.recovery.diagnosticsCollecting": "Wiedergabediagnose wird gesammelt...",
   "music.xxl.newer": "Neuerer Jahrgang",
   "music.xxl.older": "Älterer Jahrgang",
   ...musicMiku,
@@ -299,6 +306,7 @@ const music: Record<string, string> = {
   "music.tab.forYou": "Für dich",
   "music.tab.explore": "Entdecken",
   "music.tab.library": "Bibliothek",
+  "music.tab.sources": "Quellen",
   "music.search.scopeAll": "Alle Quellen",
   "music.hero.startCta": "Quellen verwalten",
   "music.footer.sourceCount": "{connected} von {total} verbunden",
@@ -499,6 +507,7 @@ const music: Record<string, string> = {
   "Lyrics earlier": "Text früher",
   "Lyrics later": "Text später",
   "Finding lyrics": "Songtext wird gesucht",
+  "Unsynced lyrics": "Nicht synchronisierter Liedtext",
   "No lyrics for this track": "Kein Songtext für diesen Titel",
   Karaoke: "Karaoke",
   Fullscreen: "Vollbild",

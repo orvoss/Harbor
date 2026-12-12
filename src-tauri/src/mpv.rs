@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,6 +31,7 @@ use uuid::Uuid;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MpvProbe {
     pub available: bool,
+    pub linux_embedded_hdr_experimental: bool,
     pub binary: Option<String>,
     pub version: Option<String>,
     pub error: Option<String>,
@@ -47,13 +48,20 @@ pub struct MpvStartArgs {
     pub rtx_hdr: Option<bool>,
     pub rtx_vsr: Option<bool>,
     pub embed: Option<bool>,
+    pub linux_embedded_hdr: Option<bool>,
     pub anime4k_shaders: Option<Vec<String>>,
     pub d3d11_flip: Option<bool>,
     pub mac_edr: Option<bool>,
     pub is_live: Option<bool>,
     pub startup_profile: Option<String>,
+    /// Opt-in: buffer network streams to disk instead of RAM.
+    pub disk_cache: Option<bool>,
+    pub disk_cache_dir: Option<String>,
+    pub disk_cache_max_bytes: Option<u64>,
     pub headers: Option<HashMap<String, String>>,
     pub extra_options: Option<String>,
+    /// The user's Advanced (mpv.conf) text alone; `extra_options` also holds Harbor's preset lines.
+    pub advanced_options: Option<String>,
     pub renderer: Option<String>,
     pub force_yuv420p: Option<bool>,
     pub separate_display: Option<crate::monitors::MonitorInfo>,
@@ -176,6 +184,8 @@ struct MpvSession {
     is_live: bool,
     #[cfg(any(windows, target_os = "linux"))]
     embedded: bool,
+    #[cfg(target_os = "linux")]
+    linux_hdr_embedded: bool,
     /// OS-level HDR state when the session started. Compared against the
     /// script-reported state at teardown: only an off->on flip waits.
     #[cfg(windows)]
@@ -187,6 +197,12 @@ struct MpvSession {
     /// so a separate player on another display flips the right screen.
     #[cfg(windows)]
     hdr_monitor: Option<isize>,
+    /// Set once a display script (hdr-mode.lua with display-info) reported the
+    /// display's HDR state to this session. Harbor never turns Windows HDR on
+    /// itself, so without such a script an off->on change came from the user
+    /// and is not undone at teardown.
+    #[cfg(windows)]
+    hdr_script_seen: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl MpvState {
@@ -206,6 +222,15 @@ impl MpvState {
         guard
             .as_ref()
             .map(|session| session.mpv.ctx.as_ptr() as usize)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn native_hdr_embedded(&self) -> bool {
+        self.inner
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|s| s.linux_hdr_embedded)
     }
 
     /// Preserve the exact selected video track while Linux moves the libmpv
@@ -248,6 +273,17 @@ impl MpvState {
             .map_err(|error| format!("restore vid after render retarget: {error}"))
     }
 
+    /// The live player, for work that reads the film on screen outside mpv (syncing added audio,
+    /// saving an audio track) so it never depends on a source the page names.
+    pub(crate) async fn player(&self) -> Result<Arc<Mpv>, String> {
+        self.inner
+            .lock()
+            .await
+            .as_ref()
+            .map(|session| session.mpv.clone())
+            .ok_or_else(|| "mpv not started".to_string())
+    }
+
     pub(crate) async fn active_file_path(&self) -> Result<Option<String>, String> {
         let session = self.inner.lock().await;
         let Some(session) = session.as_ref() else {
@@ -283,6 +319,15 @@ static MAC_EDR_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 #[cfg(target_os = "macos")]
 pub(crate) fn mac_edr_active() -> bool {
     MAC_EDR_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+static MAC_PREFER_LEGACY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The renderer the session was started with, so a PiP retarget installs the same one.
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_prefer_legacy() -> bool {
+    MAC_PREFER_LEGACY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 const OBSERVED_PROPS: &[(&str, u64, PropertyKind)] = &[
@@ -386,6 +431,21 @@ fn force_c_numeric_locale() {}
 
 #[tauri::command]
 pub async fn mpv_probe(_app: AppHandle) -> MpvProbe {
+    // Complete the synchronous libmpv probe before awaiting the GTK main
+    // thread. libmpv2::Error contains an Rc, so its Result is not Send.
+    let probe = probe_libmpv();
+    #[cfg(target_os = "linux")]
+    let probe = if probe.available {
+        let mut probe = probe;
+        probe.linux_embedded_hdr_experimental = crate::linux_hdr_embed::available(&_app).await;
+        probe
+    } else {
+        probe
+    };
+    probe
+}
+
+fn probe_libmpv() -> MpvProbe {
     force_c_numeric_locale();
     match Mpv::with_initializer(|init| {
         let _ = init.set_property("media-controls", "no");
@@ -398,6 +458,7 @@ pub async fn mpv_probe(_app: AppHandle) -> MpvProbe {
                 .or_else(|| Some("libmpv (embedded)".to_string()));
             MpvProbe {
                 available: true,
+                linux_embedded_hdr_experimental: false,
                 binary: Some("embedded libmpv".into()),
                 version,
                 error: None,
@@ -405,6 +466,7 @@ pub async fn mpv_probe(_app: AppHandle) -> MpvProbe {
         }
         Err(e) => MpvProbe {
             available: false,
+            linux_embedded_hdr_experimental: false,
             binary: None,
             version: None,
             error: Some(format!("libmpv init failed: {}", e)),
@@ -590,6 +652,18 @@ fn apply_pre_init(
     if !header_fields.is_empty() {
         set("http-header-fields", &header_fields.join(","));
     }
+    #[cfg(target_os = "linux")]
+    let linux_hdr = crate::linux_hdr::current_output(args.embed.unwrap_or(false), args.hdr_to_sdr);
+    #[cfg(target_os = "linux")]
+    let linux_hdr_requested = linux_hdr != crate::linux_hdr::LinuxHdrOutput::Unchanged;
+    #[cfg(not(target_os = "linux"))]
+    let linux_hdr_requested = false;
+    #[cfg(target_os = "linux")]
+    let hdr_to_sdr = args.hdr_to_sdr.unwrap_or(false)
+        || linux_hdr == crate::linux_hdr::LinuxHdrOutput::SdrFallback;
+    #[cfg(not(target_os = "linux"))]
+    let hdr_to_sdr = args.hdr_to_sdr.unwrap_or(false);
+
     let rtx = cfg!(windows) && args.rtx_hdr.unwrap_or(false);
     let rtx_vsr = cfg!(windows) && args.rtx_vsr.unwrap_or(false);
     // RTX Video HDR and RTX Video Super Resolution both need native D3D11
@@ -629,13 +703,22 @@ fn apply_pre_init(
         // libmpv reports `vo` as empty after initialization, so setting it
         // afterwards always tears down and rebuilds the GPU context. Do it
         // before mpv_initialize instead.
-        set(
-            "vo",
-            match args.renderer.as_deref() {
-                Some("gpu") => "gpu",
-                _ => "gpu-next",
-            },
-        );
+        if linux_hdr_requested {
+            // gpu-next is required for native HDR; keep legacy GPU as a
+            // video-output fallback for builds without gpu-next.
+            if let Err(error) = init.set_property("vo", "gpu-next,gpu") {
+                eprintln!("[harbor::mpv] HDR VO priority unsupported: {error}; using gpu");
+                set("vo", "gpu");
+            }
+        } else {
+            set(
+                "vo",
+                match args.renderer.as_deref() {
+                    Some("gpu") => "gpu",
+                    _ => "gpu-next",
+                },
+            );
+        }
     }
     if args.embed.unwrap_or(false) && (cfg!(target_os = "macos") || cfg!(target_os = "linux")) {
         // libmpv normally wakes the render callback ahead of the target
@@ -647,11 +730,17 @@ fn apply_pre_init(
     set("input-default-bindings", "no");
     set("input-media-keys", "no");
     set("input-cursor", "no");
-    // `osc` is provided by mpv's optional on-screen-controller script. Some
+    // osc is provided by mpv's optional on-screen-controller script. Some
     // libmpv builds, including the Flatpak build, do not ship that script, so
     // its option is unavailable. Harbor supplies its own controls either way.
     let _ = set("osc", "no");
+    // Keep native MPV OSD completely hidden so Harbor's styled HUD exclusively renders
     set("osd-level", "0");
+    set("osd-bar", "no");
+    set("osd-color", "#00000000");
+    set("osd-border-size", "0");
+    set("osd-shadow-offset", "0");
+    set("osd-back-color", "#00000000");
     set("cursor-autohide", "200");
     set("volume-max", "600");
     set("sub-codepage", "utf-8");
@@ -713,13 +802,52 @@ fn apply_pre_init(
     if let Some(dir) = shader_cache_dir {
         opt("gpu-shader-cache-dir", &dir.to_string_lossy());
     }
+    #[cfg(target_os = "linux")]
+    match linux_hdr {
+        crate::linux_hdr::LinuxHdrOutput::WaylandAuto => {
+            opt("gpu-api", "auto");
+            // Recent mpv accepts a priority list. Older distro builds may
+            // reject it; keep their automatic context selection rather than
+            // pinning a Vulkan context that might not initialize.
+            if let Err(error) = init.set_property("gpu-context", "waylandvk,wayland,x11egl,x11vk") {
+                eprintln!("[harbor::mpv] HDR context priority unsupported: {error}; using auto");
+                opt("gpu-context", "auto");
+            }
+            opt("target-colorspace-hint", "auto");
+            opt("target-colorspace-hint-mode", "target");
+            opt("target-trc", "auto");
+            opt("target-prim", "auto");
+            opt("target-peak", "auto");
+            eprintln!("[harbor::mpv] Linux separate-window HDR: Wayland automatic color management requested");
+        }
+        crate::linux_hdr::LinuxHdrOutput::SdrFallback => {
+            opt("target-colorspace-hint", "no");
+            eprintln!("[harbor::mpv] Linux separate-window HDR: no Wayland session; using SDR tone mapping");
+        }
+        crate::linux_hdr::LinuxHdrOutput::Unchanged => {}
+    }
+    let all_user_pairs = args
+        .extra_options
+        .as_deref()
+        .map(parse_extra_option_lines)
+        .unwrap_or_default();
+    let has_user = |key: &str| all_user_pairs.iter().any(|(k, _)| k.eq_ignore_ascii_case(key));
+
     if rtx {
         opt("gpu-api", "d3d11");
-        opt("target-colorspace-hint", "yes");
-        opt("target-peak", "10000");
-    } else if args.hdr_to_sdr.unwrap_or(false) {
-        opt("tone-mapping", "spline");
-        opt("gamut-mapping-mode", "perceptual");
+        if !has_user("target-colorspace-hint") {
+            opt("target-colorspace-hint", "yes");
+        }
+        if !has_user("target-peak") {
+            opt("target-peak", "10000");
+        }
+    } else if hdr_to_sdr && !has_user("target-trc") && !has_user("target-prim") {
+        if !has_user("tone-mapping") {
+            opt("tone-mapping", "spline");
+        }
+        if !has_user("gamut-mapping-mode") {
+            opt("gamut-mapping-mode", "perceptual");
+        }
         opt("hdr-compute-peak", "yes");
         opt("hdr-contrast-recovery", "0.30");
         opt("hdr-peak-percentile", "99.995");
@@ -727,7 +855,9 @@ fn apply_pre_init(
         opt("target-trc", "bt.1886");
         opt("target-prim", "bt.709");
         #[cfg(any(windows, target_os = "macos"))]
-        opt("target-colorspace-hint", "yes");
+        if !has_user("target-colorspace-hint") {
+            opt("target-colorspace-hint", "yes");
+        }
         // VSR still needs the D3D11 backend even while tonemapping HDR to SDR.
         #[cfg(windows)]
         if rtx_vsr {
@@ -736,14 +866,18 @@ fn apply_pre_init(
     } else {
         #[cfg(windows)]
         {
-            opt("target-colorspace-hint", "yes");
+            if !has_user("target-colorspace-hint") {
+                opt("target-colorspace-hint", "yes");
+            }
             if embed_hwnd.is_some() || rtx_vsr {
                 opt("gpu-api", "d3d11");
             }
         }
         #[cfg(target_os = "macos")]
         {
-            opt("target-colorspace-hint", "yes");
+            if !has_user("target-colorspace-hint") {
+                opt("target-colorspace-hint", "yes");
+            }
         }
     }
 
@@ -766,6 +900,21 @@ fn apply_pre_init(
         }
     }
     for (key, value) in &joined_init_only {
+        set(key, value);
+    }
+    // Also apply all valid user extra options pre-init so properties like
+    // d3d11-output-csp, d3d11-output-format, target-trc, target-prim, etc.
+    // configure the VO and swapchain before mpv_initialize() runs.
+    for (key, value) in &all_user_pairs {
+        if is_init_only_key(key) {
+            continue;
+        }
+        if is_disk_cache_option(key) {
+            continue;
+        }
+        if key == "glsl-shaders" && args.anime4k_shaders.as_ref().map_or(false, |s| !s.is_empty()) {
+            continue;
+        }
         set(key, value);
     }
     Ok(())
@@ -797,10 +946,75 @@ fn parse_extra_option_lines(raw: &str) -> Vec<(String, String)> {
     options
 }
 
+/// Keys the user set in Settings > mpv > Advanced; Harbor's runtime passes leave them alone.
+fn advanced_option_keys(raw: Option<&str>) -> HashSet<String> {
+    parse_extra_option_lines(raw.unwrap_or_default())
+        .into_iter()
+        .map(|(key, _)| key.to_ascii_lowercase())
+        .collect()
+}
+
+const LIVE_STREAM_PROPERTIES: &[(&str, &str)] = &[
+    ("scale", "bilinear"),
+    ("dscale", "bilinear"),
+    ("cscale", "bilinear"),
+    ("dither", "no"),
+    ("deband", "no"),
+    ("correct-downscaling", "no"),
+    ("linear-downscaling", "no"),
+    ("sigmoid-upscaling", "no"),
+    ("hdr-compute-peak", "no"),
+    ("interpolation", "no"),
+];
+
+fn live_stream_properties(advanced: &HashSet<String>) -> Vec<(&'static str, &'static str)> {
+    LIVE_STREAM_PROPERTIES
+        .iter()
+        .copied()
+        .filter(|(key, _)| !advanced.contains(*key))
+        .collect()
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn mac_edr_properties(
+    active: bool,
+    bt2020: bool,
+    advanced: &HashSet<String>,
+) -> Vec<(&'static str, &'static str)> {
+    let properties: &[(&str, &str)] = if active {
+        &[
+            ("icc-profile-auto", "no"),
+            ("target-prim", if bt2020 { "bt.2020" } else { "display-p3" }),
+            ("target-trc", "pq"),
+            ("target-peak", "auto"),
+        ]
+    } else {
+        &[
+            ("target-trc", "auto"),
+            ("target-prim", "auto"),
+            ("target-peak", "auto"),
+        ]
+    };
+    properties
+        .iter()
+        .copied()
+        .filter(|(key, _)| !advanced.contains(*key))
+        .collect()
+}
+
 /// Extra-option keys that only take effect before mpv initializes. Scripts
 /// and script options must be present when mpv_initialize runs; setting them
 /// afterwards is rejected or silently ignored.
-const EXTRA_INIT_ONLY_KEYS: &[&str] = &["scripts", "script-opts", "load-scripts", "load-script"];
+const EXTRA_INIT_ONLY_KEYS: &[&str] = &[
+    "scripts",
+    "scripts-append",
+    "script",
+    "script-opts",
+    "script-opts-append",
+    "load-scripts",
+    "load-script",
+    "input-conf",
+];
 
 fn is_init_only_key(key: &str) -> bool {
     EXTRA_INIT_ONLY_KEYS
@@ -809,16 +1023,18 @@ fn is_init_only_key(key: &str) -> bool {
 }
 
 /// Splits parsed extra options into (init_only, rest), preserving the order
-/// within each bucket. `load-script` entries are folded into the `scripts`
-/// bucket so every script path is joined and applied together pre-init.
+/// within each bucket. `load-script` and `script` entries are folded into the
+/// `scripts` bucket so every script path is joined and applied together pre-init.
 fn split_extra_option_pairs(raw: &str) -> (Vec<(String, String)>, Vec<(String, String)>) {
     let mut init_only = Vec::new();
     let mut rest = Vec::new();
     for (key, value) in parse_extra_option_lines(raw) {
         if is_init_only_key(&key) {
             let key = key.to_ascii_lowercase();
-            let key = if key == "load-script" {
+            let key = if key == "load-script" || key == "scripts-append" || key == "script" {
                 "scripts".to_string()
+            } else if key == "script-opts-append" {
+                "script-opts".to_string()
             } else {
                 key
             };
@@ -831,17 +1047,26 @@ fn split_extra_option_pairs(raw: &str) -> (Vec<(String, String)>, Vec<(String, S
 }
 
 /// Joins init-only pairs into single option values. `scripts` entries are
-/// joined with ';' on Windows and ':' elsewhere (empty entries rejected),
+/// joined with ';' on Windows and ':' elsewhere (empty and duplicate entries rejected),
 /// `script-opts` with ',', and `load-scripts` keeps the last non-empty value.
 fn join_init_only_pairs(pairs: &[(String, String)]) -> Vec<(String, String)> {
     let mut scripts: Vec<String> = Vec::new();
+    let mut seen_scripts = std::collections::HashSet::new();
     let mut script_opts: Vec<String> = Vec::new();
     let mut load_scripts: Option<String> = None;
+    let mut input_conf: Option<String> = None;
+    let sep = if cfg!(windows) { ';' } else { ':' };
     for (key, value) in pairs {
         match key.as_str() {
             "scripts" => {
-                if !value.is_empty() {
-                    scripts.push(value.clone());
+                for part in value.split(sep) {
+                    let part = part.trim();
+                    if !part.is_empty() {
+                        let cleaned = part.replace('\\', "/");
+                        if seen_scripts.insert(cleaned.clone()) {
+                            scripts.push(cleaned);
+                        }
+                    }
                 }
             }
             "script-opts" => {
@@ -854,19 +1079,27 @@ fn join_init_only_pairs(pairs: &[(String, String)]) -> Vec<(String, String)> {
                     load_scripts = Some(value.clone());
                 }
             }
+            "input-conf" => {
+                if !value.is_empty() {
+                    input_conf = Some(value.clone());
+                }
+            }
             _ => {}
         }
     }
     let mut out = Vec::new();
+    if let Some(v) = load_scripts {
+        out.push(("load-scripts".to_string(), v));
+    }
     if !scripts.is_empty() {
-        let sep = if cfg!(windows) { ";" } else { ":" };
-        out.push(("scripts".to_string(), scripts.join(sep)));
+        let sep_str = if cfg!(windows) { ";" } else { ":" };
+        out.push(("scripts".to_string(), scripts.join(sep_str)));
     }
     if !script_opts.is_empty() {
         out.push(("script-opts".to_string(), script_opts.join(",")));
     }
-    if let Some(v) = load_scripts {
-        out.push(("load-scripts".to_string(), v));
+    if let Some(v) = input_conf {
+        out.push(("input-conf".to_string(), v));
     }
     out
 }
@@ -876,6 +1109,69 @@ fn is_disk_cache_option(key: &str) -> bool {
         key.to_ascii_lowercase().as_str(),
         "cache-on-disk" | "cache-dir" | "demuxer-cache-dir"
     )
+}
+
+const DISK_CACHE_DEFAULT_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const DISK_CACHE_MIN_BYTES: u64 = 512 * 1024 * 1024;
+const DISK_CACHE_MAX_BYTES: u64 = 100 * 1024 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq)]
+struct DiskCachePlan {
+    dir: std::path::PathBuf,
+    max_bytes: u64,
+}
+
+fn disk_cache_plan(
+    args: &MpvStartArgs,
+    default_base: &std::path::Path,
+) -> Result<Option<DiskCachePlan>, String> {
+    if args.disk_cache != Some(true) || args.is_live == Some(true) {
+        return Ok(None);
+    }
+    let dir = crate::temp_prune::playback_cache_dir(default_base, args.disk_cache_dir.as_deref())?;
+    let max_bytes = args
+        .disk_cache_max_bytes
+        .unwrap_or(DISK_CACHE_DEFAULT_BYTES)
+        .clamp(DISK_CACHE_MIN_BYTES, DISK_CACHE_MAX_BYTES);
+    Ok(Some(DiskCachePlan { dir, max_bytes }))
+}
+
+// mpv deletes its cache file when playback closes; the sweeps before each start and on exit catch crash leftovers.
+fn disk_cache_properties(plan: Option<&DiskCachePlan>) -> Vec<(&'static str, String)> {
+    let Some(plan) = plan else {
+        return vec![("cache-on-disk", "no".to_string())];
+    };
+    let ahead = plan.max_bytes / 4 * 3;
+    vec![
+        ("demuxer-cache-dir", plan.dir.to_string_lossy().into_owned()),
+        ("cache-on-disk", "yes".to_string()),
+        ("demuxer-max-bytes", ahead.to_string()),
+        (
+            "demuxer-max-back-bytes",
+            (plan.max_bytes - ahead).to_string(),
+        ),
+        ("demuxer-readahead-secs", "1800".to_string()),
+        ("cache-secs", "1800".to_string()),
+    ]
+}
+
+fn apply_disk_cache(mpv: &Mpv, plan: Option<&DiskCachePlan>) {
+    for (key, value) in disk_cache_properties(plan) {
+        let result = if key == "demuxer-cache-dir" {
+            // mpv before 0.41 names the folder option cache-dir.
+            mpv.set_property(key, value.as_str())
+                .or_else(|_| mpv.set_property("cache-dir", value.as_str()))
+        } else {
+            mpv.set_property(key, value.as_str())
+        };
+        if let Err(error) = result {
+            eprintln!("[harbor::mpv] disk cache {key} rejected: {error:?}");
+            if key == "demuxer-cache-dir" {
+                let _ = mpv.set_property("cache-on-disk", "no");
+                return;
+            }
+        }
+    }
 }
 
 fn apply_extra_mpv_options(mpv: &Mpv, raw: &str) {
@@ -889,6 +1185,12 @@ fn apply_extra_mpv_options(mpv: &Mpv, raw: &str) {
                 "[harbor::mpv] extra option {} skipped (disk caching is disabled)",
                 key
             );
+            continue;
+        }
+        if key == "glsl-shaders-append" || key == "glsl-shader" {
+            if let Err(e) = mpv_argv_command(mpv, &["change-list", "glsl-shaders", "append", value.as_str()]) {
+                eprintln!("[harbor::mpv] glsl-shader append failed: {}", e);
+            }
             continue;
         }
         match mpv.set_property(&key, value.as_str()) {
@@ -952,23 +1254,17 @@ pub async fn mpv_start(
     #[cfg(windows)]
     let _lifecycle = state.lifecycle.lock().await;
     let want_embed = args.embed.unwrap_or(false);
+    #[cfg(target_os = "linux")]
+    let native_hdr_library = crate::linux_hdr_embed::requested(
+        args.linux_embedded_hdr == Some(true),
+        want_embed,
+        args.hdr_to_sdr,
+    )?;
     // Resolve the monitor this session's video lands on before anything reads HDR
-    // state. Embedded mpv is a child of "main"; a separate window goes to the
-    // chosen display, or "main"'s when the setting is Automatic or the monitor is
-    // gone. HDR must key off this monitor, not off "main", or a separate player on
+    // state. HDR must key off this monitor, not off "main", or a separate player on
     // another display flips the wrong screen.
     #[cfg(windows)]
-    let target_monitor = if want_embed {
-        app.get_webview_window("main")
-            .and_then(|w| w.hwnd().ok())
-            .and_then(|h| crate::monitors::resolve_for_hwnd(h.0 as isize))
-    } else {
-        crate::monitors::resolve_or_default(args.separate_display.as_ref()).or_else(|| {
-            app.get_webview_window("main")
-                .and_then(|w| w.hwnd().ok())
-                .and_then(|h| crate::monitors::resolve_for_hwnd(h.0 as isize))
-        })
-    };
+    let target_monitor = session_target_monitor(&app, want_embed, args.separate_display.as_ref());
     // OS-level HDR state before this transition begins. Compared at teardown
     // against the script-reported state: only off->on waits for restore.
     #[cfg(windows)]
@@ -1041,14 +1337,22 @@ pub async fn mpv_start(
         }
         #[cfg(target_os = "linux")]
         {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
-            let _ = app.run_on_main_thread(move || {
-                let _ = crate::mpv_render_linux::uninstall();
+            if prev.linux_hdr_embedded {
+                if let Err(error) = detach_native_hdr(&app).await {
+                    *g = Some(prev);
+                    return Err(error);
+                }
                 let _ = prev.mpv.command("quit", &[]);
-                drop(prev);
-                let _ = tx.send(());
-            });
-            let _ = rx.recv_timeout(std::time::Duration::from_millis(4000));
+            } else {
+                let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+                let _ = app.run_on_main_thread(move || {
+                    let _ = crate::mpv_render_linux::uninstall();
+                    let _ = prev.mpv.command("quit", &[]);
+                    drop(prev);
+                    let _ = tx.send(());
+                });
+                let _ = rx.recv_timeout(std::time::Duration::from_millis(4000));
+            }
         }
         #[cfg(all(not(target_os = "macos"), not(target_os = "linux"), not(windows)))]
         {
@@ -1057,11 +1361,11 @@ pub async fn mpv_start(
         }
         #[cfg(windows)]
         {
-            let was_off = !prev.hdr_baseline_on;
+            let flipped = script_flipped_display(prev.hdr_baseline_on, &prev.hdr_script_seen);
             let prev_monitor = prev.hdr_monitor;
             let _ = prev.mpv.command("quit", &[]);
             drop(prev);
-            restore_display_sdr_if_flipped(&app, was_off, prev_monitor).await;
+            restore_display_sdr_if_flipped(&app, flipped, prev_monitor).await;
         }
     }
     #[cfg(windows)]
@@ -1078,6 +1382,23 @@ pub async fn mpv_start(
         want_embed,
         embed_hwnd
     );
+    let disk_cache = match app.path().app_cache_dir() {
+        Ok(base) => disk_cache_plan(&args, &base),
+        Err(error) => Err(error.to_string()),
+    }
+    .and_then(|plan| match plan {
+        Some(plan) => {
+            crate::temp_prune::prepare_playback_cache_dir(&plan.dir)?;
+            crate::temp_prune::sweep_mpv_cache(plan.dir.clone());
+            crate::temp_prune::remember_playback_cache_dir(&plan.dir);
+            Ok(Some(plan))
+        }
+        None => Ok(None),
+    })
+    .unwrap_or_else(|error| {
+        eprintln!("[harbor::mpv] disk cache unavailable, buffering in RAM: {error}");
+        None
+    });
     let embed_hwnd_for_init = embed_hwnd.clone();
     let args_for_init = args.clone();
     let shader_cache_dir = app
@@ -1122,6 +1443,8 @@ pub async fn mpv_start(
         eprintln!("[harbor::mpv] init error: {}", msg);
         msg
     })?;
+
+    let mpv = Arc::new(mpv);
 
     // Never write the demuxer cache to disk. Debrid and HTTPS streams stay in
     // RAM (bounded by demuxer-max-bytes); mpv's disk cache is append-only and
@@ -1177,32 +1500,35 @@ pub async fn mpv_start(
         let ns_window_ptr = window
             .ns_window()
             .map_err(|e| format!("ns_window: {:?}", e))? as i64;
-        let mpv_ctx_addr: usize = mpv.ctx.as_ptr() as usize;
         let mac_edr = args.mac_edr.unwrap_or(false);
         MAC_EDR_ACTIVE.store(mac_edr, std::sync::atomic::Ordering::Relaxed);
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
-        let _ = app.run_on_main_thread(move || {
-            let res = match std::ptr::NonNull::new(mpv_ctx_addr as *mut libmpv2_sys::mpv_handle) {
-                Some(p) => crate::mpv_render_mac::install(p, ns_window_ptr, mac_edr),
-                None => Err("null mpv ctx".into()),
-            };
-            let _ = tx.send(res);
-        });
-        match rx.recv_timeout(std::time::Duration::from_millis(3000)) {
-            Ok(Ok(())) => eprintln!("[harbor::mpv_mac] install OK"),
-            Ok(Err(e)) => {
-                eprintln!("[harbor::mpv_mac] install failed: {}", e);
-                return Err(format!("mac render install: {}", e));
+        let prefer_legacy = args.renderer.as_deref() == Some("gpu");
+        MAC_PREFER_LEGACY.store(prefer_legacy, std::sync::atomic::Ordering::Relaxed);
+        let render_mpv = mpv.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let result = crate::mpv_render_mac::install(
+                render_mpv.ctx, ns_window_ptr, mac_edr, prefer_legacy,
+            );
+            let attached = result.is_ok();
+            if tx.send(result).is_err() && attached {
+                let _ = crate::mpv_render_mac::uninstall();
             }
-            Err(e) => {
-                eprintln!("[harbor::mpv_mac] install timed out: {:?}", e);
-                return Err("mac render install timeout".into());
-            }
-        }
+        })
+        .map_err(|e| format!("schedule mac render install: {e}"))?;
+        let renderer = rx
+            .await
+            .map_err(|_| "mac render install cancelled".to_string())?
+            .map_err(|e| format!("mac render install: {e}"))?;
+        eprintln!("[harbor::mpv_mac] install OK renderer={renderer}");
+        let _ = mpv_argv_command(
+            &mpv,
+            &["print-text", &format!("harbor: mac embedded renderer={renderer}")],
+        );
     }
 
     #[cfg(target_os = "linux")]
-    if use_render_api {
+    if use_render_api && native_hdr_library.is_none() {
         let window = app
             .get_webview_window("main")
             .ok_or_else(|| "main window missing for render API install".to_string())?;
@@ -1312,28 +1638,44 @@ pub async fn mpv_start(
     }
     #[cfg(windows)]
     fallback_missing_audio_device(&mpv);
-    // Keep network playback RAM-only even if an advanced option tried to
-    // re-enable mpv's disk cache above.
-    let _ = mpv.set_property("cache-on-disk", "no");
+    // Advanced options cannot touch the disk cache; only the opt-in setting turns it on, after them so its cap wins.
+    apply_disk_cache(&mpv, disk_cache.as_ref());
 
+    let advanced_keys = advanced_option_keys(args.advanced_options.as_deref());
     if is_live {
-        for (k, v) in [
-            ("scale", "bilinear"),
-            ("dscale", "bilinear"),
-            ("cscale", "bilinear"),
-            ("dither", "no"),
-            ("deband", "no"),
-            ("correct-downscaling", "no"),
-            ("linear-downscaling", "no"),
-            ("sigmoid-upscaling", "no"),
-            ("hdr-compute-peak", "no"),
-            ("interpolation", "no"),
-        ] {
+        for (k, v) in live_stream_properties(&advanced_keys) {
             let _ = mpv.set_property(k, v);
         }
     }
 
-    let mpv_arc = Arc::new(mpv);
+    let mpv_arc = mpv;
+    #[cfg(target_os = "linux")]
+    if let Some(path) = native_hdr_library.as_deref() {
+        let window = app
+            .get_webview_window("main")
+            .ok_or_else(|| "main window missing for native HDR".to_string())?;
+        let mpv = mpv_arc.clone();
+        let path = path.to_owned();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let result = (|| {
+                let gtk_window = window
+                    .gtk_window()
+                    .map_err(|e| format!("gtk_window: {e:?}"))?;
+                let vbox = window
+                    .default_vbox()
+                    .map_err(|e| format!("default_vbox: {e:?}"))?;
+                crate::linux_hdr_embed::install(&path, mpv, &gtk_window, &vbox)
+            })();
+            let attached = result.is_ok();
+            if tx.send(result).is_err() && attached {
+                let _ = crate::linux_hdr_embed::uninstall();
+            }
+        })
+        .map_err(|e| format!("schedule native HDR install: {e}"))?;
+        rx.await
+            .map_err(|_| "native HDR install cancelled".to_string())??;
+    }
     let preload = Arc::new(crate::mpv_preload::PreloadSelection::default());
     // on_preloaded runs after demuxing, before track selection and decoding.
     let _ =
@@ -1358,25 +1700,34 @@ pub async fn mpv_start(
             eprintln!("[mpv] diagnostic observe {} failed: {}", name, e);
         }
     }
+    #[cfg(windows)]
+    let hdr_script_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
     spawn_event_loop(
         app.clone(),
         mpv_arc.clone(),
         event_ctx,
         preload.clone(),
         want_embed,
-        args.mac_edr.unwrap_or(false),
+        args.mac_edr.unwrap_or(false).then(|| advanced_keys.clone()),
         #[cfg(windows)]
         hdr_monitor,
+        #[cfg(windows)]
+        hdr_script_seen.clone(),
     );
 
     eprintln!(
         "[harbor::mpv] loadfile source_kind={}",
         source_kind(&args.url)
     );
-    mpv_argv_command(&*mpv_arc, &["loadfile", &args.url, "replace"]).map_err(|e| {
+    if let Err(e) = mpv_argv_command(&*mpv_arc, &["loadfile", &args.url, "replace"]) {
         eprintln!("[harbor::mpv] loadfile FAILED: {}", e);
-        format!("loadfile: {}", e)
-    })?;
+        #[cfg(target_os = "linux")]
+        if native_hdr_library.is_some() {
+            detach_native_hdr(&app).await?;
+            let _ = mpv_arc.command("quit", &[]);
+        }
+        return Err(format!("loadfile: {}", e));
+    }
     eprintln!("[harbor::mpv] loadfile OK");
 
     // `loadfile replace` clears tracks added to the previous playlist entry,
@@ -1405,10 +1756,14 @@ pub async fn mpv_start(
         embedded: embed_hwnd.is_some(),
         #[cfg(target_os = "linux")]
         embedded: use_render_api,
+        #[cfg(target_os = "linux")]
+        linux_hdr_embedded: native_hdr_library.is_some(),
         #[cfg(windows)]
         hdr_baseline_on,
         #[cfg(windows)]
         hdr_monitor,
+        #[cfg(windows)]
+        hdr_script_seen,
     });
     drop(g);
 
@@ -1424,12 +1779,23 @@ fn reassert_hdr_colorspace(mpv: &Arc<Mpv>) {
     let _ = mpv.set_property("target-peak", "auto");
 }
 
+/// Whether this session may have turned Windows HDR on: the display was SDR
+/// when it started and a display script reported to it. Without the script
+/// nothing of Harbor's turns HDR on, so HDR that is on at teardown was the
+/// user's own choice and stays.
+#[cfg(windows)]
+fn script_flipped_display(baseline_on: bool, script_seen: &std::sync::atomic::AtomicBool) -> bool {
+    !baseline_on && script_seen.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Confident HDR-to-SDR restore after mpv quit. The user script's own
 /// shutdown toggle (hdr-mode.lua's `toggle-hdr-display off`) runs while the
 /// vo window is already being destroyed and can be cut off before the display
 /// flip lands, so Harbor re-applies the flip itself once mpv is gone. Only
-/// acts when this session flipped HDR off->on (baseline was SDR); a session
-/// on an always-HDR display keeps that mode untouched.
+/// acts when this session flipped HDR off->on (baseline was SDR and a display
+/// script was at work, see `script_flipped_display`); a session on an
+/// always-HDR display keeps that mode untouched, and so does HDR the user
+/// turned on in Windows while Harbor was playing.
 ///
 /// The display is the one Harbor's own window sits on, which matches the
 /// embedded player (mpv is a child of "main"). The separate-window player is
@@ -1438,11 +1804,11 @@ fn reassert_hdr_colorspace(mpv: &Arc<Mpv>) {
 #[cfg(windows)]
 async fn restore_display_sdr_if_flipped(
     _app: &AppHandle,
-    was_off: bool,
+    flipped: bool,
     hdr_monitor: Option<isize>,
 ) {
-    if !was_off {
-        eprintln!("[harbor::mpv] skip display restore (baseline HDR was on)");
+    if !flipped {
+        eprintln!("[harbor::mpv] skip display restore (HDR was on at start, or no display script)");
         return;
     }
     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -1468,20 +1834,13 @@ async fn restore_display_sdr_if_flipped(
 }
 
 #[cfg(target_os = "macos")]
-fn apply_mac_edr(app: &AppHandle, mpv: &Arc<Mpv>, active: bool) {
+fn apply_mac_edr(app: &AppHandle, mpv: &Arc<Mpv>, active: bool, advanced: &HashSet<String>) {
     let primaries = mpv
         .get_property::<String>("video-params/primaries")
         .unwrap_or_default();
     let bt2020 = primaries == "bt.2020";
-    if active {
-        let _ = mpv.set_property("icc-profile-auto", "no");
-        let _ = mpv.set_property("target-prim", if bt2020 { "bt.2020" } else { "display-p3" });
-        let _ = mpv.set_property("target-trc", "pq");
-        let _ = mpv.set_property("target-peak", "auto");
-    } else {
-        let _ = mpv.set_property("target-trc", "auto");
-        let _ = mpv.set_property("target-prim", "auto");
-        let _ = mpv.set_property("target-peak", "auto");
+    for (key, value) in mac_edr_properties(active, bt2020, advanced) {
+        let _ = mpv.set_property(key, value);
     }
     let _ = app.run_on_main_thread(move || {
         crate::mpv_render_mac::set_hdr_active(active, bt2020);
@@ -2137,6 +2496,7 @@ fn resume_event_loop_phase(code: u8) -> &'static str {
 }
 
 const MPV_EVENT_MAX_CONSECUTIVE_ERRORS: u32 = 12;
+const MPV_TIMEPOS_EMIT_INTERVAL: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 struct EventErrorBackoff {
@@ -2168,8 +2528,10 @@ fn spawn_event_loop(
     mut ctx: EventContext,
     preload: Arc<crate::mpv_preload::PreloadSelection>,
     embedded: bool,
-    mac_edr: bool,
+    // Some(Advanced keys) when macOS EDR is on; EDR leaves those keys alone.
+    mac_edr: Option<HashSet<String>>,
     #[cfg(windows)] hdr_monitor: Option<isize>,
+    #[cfg(windows)] hdr_script_seen: Arc<std::sync::atomic::AtomicBool>,
 ) {
     std::thread::spawn(move || {
         let log = app.path().app_data_dir().ok().and_then(|dir| {
@@ -2177,6 +2539,10 @@ fn spawn_event_loop(
             crate::log_privacy::start_log(&dir.join("harbor-mpv.log")).ok()
         });
         let mut last_timepos: Option<std::time::Instant> = None;
+        // Report the negotiated VO output, not just the source HDR transfer.
+        // Older mpv builds may not expose all of these properties.
+        #[cfg(target_os = "linux")]
+        let mut linux_output_logged = false;
         #[cfg(windows)]
         let mut resume_trace = ResumeTraceState::default();
         #[cfg(windows)]
@@ -2250,7 +2616,15 @@ fn spawn_event_loop(
         let mut error_backoff = EventErrorBackoff::default();
         #[cfg(windows)]
         let mut last_hdr_status: Option<String> = None;
+        // A throttled time-pos is held, not dropped; a paused seek or frame step sends no later update to replace it.
+        let mut pending_timepos: Option<Value> = None;
         loop {
+            if let Some(p) = pending_timepos.take_if(|_| {
+                last_timepos.is_none_or(|t| t.elapsed() >= MPV_TIMEPOS_EMIT_INTERVAL)
+            }) {
+                last_timepos = Some(std::time::Instant::now());
+                let _ = app.emit("mpv://event", p);
+            }
             #[cfg(windows)]
             phase.store(1, std::sync::atomic::Ordering::Relaxed);
             #[cfg(windows)]
@@ -2392,6 +2766,11 @@ fn spawn_event_loop(
             });
             #[cfg(windows)]
             phase.store(4, std::sync::atomic::Ordering::Relaxed);
+            let timeout = if pending_timepos.is_some() {
+                f64::min(timeout, MPV_TIMEPOS_EMIT_INTERVAL.as_secs_f64())
+            } else {
+                timeout
+            };
             let res = ctx.wait_event(preload.poll_timeout(timeout));
             #[cfg(windows)]
             phase.store(5, std::sync::atomic::Ordering::Relaxed);
@@ -2521,6 +2900,8 @@ fn spawn_event_loop(
                             if status != last_hdr_status.as_deref() {
                                 last_hdr_status = status.map(str::to_owned);
                                 if let Some(status) = status {
+                                    hdr_script_seen
+                                        .store(true, std::sync::atomic::Ordering::Relaxed);
                                     let _ = app.emit("hdr-stage://display-status", status);
                                 }
                             }
@@ -2534,6 +2915,9 @@ fn spawn_event_loop(
                     }
                     if let Event::EndFile(reason) = &event {
                         eprintln!("[harbor::mpv] end-file reason={:?}", reason);
+                        if let Some(p) = pending_timepos.take() {
+                            let _ = app.emit("mpv://event", p);
+                        }
                     }
                     #[cfg(windows)]
                     {
@@ -2631,12 +3015,37 @@ fn spawn_event_loop(
                     if let Event::PropertyChange { name, .. } = &event {
                         if *name == "time-pos" {
                             let now = std::time::Instant::now();
-                            if let Some(prev) = last_timepos {
-                                if now.duration_since(prev).as_millis() < 200 {
-                                    continue;
-                                }
+                            if last_timepos.is_some_and(|prev| now - prev < MPV_TIMEPOS_EMIT_INTERVAL) {
+                                pending_timepos = event_to_payload(event);
+                                continue;
                             }
                             last_timepos = Some(now);
+                            pending_timepos = None;
+                        }
+                    }
+                    #[cfg(target_os = "linux")]
+                    if !embedded {
+                        if matches!(&event, Event::FileLoaded) {
+                            linux_output_logged = false;
+                        } else if !linux_output_logged && matches!(&event, Event::PlaybackRestart) {
+                            linux_output_logged = true;
+                            let read = |name: &str| {
+                                mpv_keepalive
+                                    .get_property::<String>(name)
+                                    .unwrap_or_else(|_| "unknown".into())
+                            };
+                            let message = format!(
+                                "[harbor/linux-hdr] info: vo={} context={} source_gamma={} target_gamma={} target_primaries={}",
+                                read("current-vo"),
+                                read("current-gpu-context"),
+                                read("video-params/gamma"),
+                                read("video-target-params/gamma"),
+                                read("video-target-params/primaries"),
+                            );
+                            eprintln!("{message}");
+                            if let Some(log) = &log {
+                                let _ = log.try_send(message);
+                            }
                         }
                     }
                     #[cfg(windows)]
@@ -2676,7 +3085,7 @@ fn spawn_event_loop(
                         }
                     }
                     #[cfg(target_os = "macos")]
-                    if mac_edr {
+                    if let Some(advanced_keys) = &mac_edr {
                         if let Event::PropertyChange { name, .. } = &event {
                             if *name == "video-params/gamma" {
                                 let gamma = mpv_keepalive
@@ -2684,7 +3093,7 @@ fn spawn_event_loop(
                                     .unwrap_or_default();
                                 if !gamma.is_empty() {
                                     let active = gamma == "pq" || gamma == "hlg";
-                                    apply_mac_edr(&app, &mpv_keepalive, active);
+                                    apply_mac_edr(&app, &mpv_keepalive, active, advanced_keys);
                                 }
                             }
                         }
@@ -2805,7 +3214,7 @@ fn event_to_payload(event: Event) -> Option<Value> {
     }
 }
 
-fn mpv_node_to_json(node: MpvNode) -> Value {
+pub(crate) fn mpv_node_to_json(node: MpvNode) -> Value {
     match node {
         MpvNode::None => Value::Null,
         MpvNode::String(s) => Value::String(s),
@@ -2859,6 +3268,46 @@ pub async fn mpv_select_preloaded_tracks(
     .map_err(|e| e.to_string())
 }
 
+const MPV_COMMAND_PREFIXES: &[&str] = &[
+    "no-osd",
+    "osd-bar",
+    "osd-msg",
+    "osd-msg-bar",
+    "osd-auto",
+    "expand-properties",
+    "raw",
+    "repeatable",
+    "nonrepeatable",
+    "nonscalable",
+    "async",
+    "sync",
+];
+
+fn validate_mpv_command_argv(cmd: &[Value]) -> Result<(String, Vec<String>), String> {
+    if cmd.is_empty() {
+        return Err("empty command".into());
+    }
+    let head = cmd[0]
+        .as_str()
+        .ok_or_else(|| "first arg must be string".to_string())?;
+    if MPV_COMMAND_PREFIXES.contains(&head) {
+        return Err(format!("mpv command prefix not allowed: {}", head));
+    }
+    if !MPV_ALLOWED_COMMANDS.contains(&head) {
+        return Err(format!("mpv command not allowed: {}", head));
+    }
+    let tail: Vec<String> = cmd[1..].iter().map(value_to_arg).collect();
+    if head == "change-list" {
+        let prop = tail
+            .first()
+            .ok_or_else(|| "change-list requires a property name".to_string())?;
+        if mpv_property_blocked(prop) {
+            return Err(format!("property blocked: {}", prop));
+        }
+    }
+    Ok((head.to_string(), tail))
+}
+
 #[tauri::command]
 pub async fn mpv_command(state: State<'_, MpvState>, cmd: Vec<Value>) -> Result<(), String> {
     let (mpv, is_live) = {
@@ -2866,23 +3315,14 @@ pub async fn mpv_command(state: State<'_, MpvState>, cmd: Vec<Value>) -> Result<
         let s = g.as_ref().ok_or_else(|| "mpv not started".to_string())?;
         (s.mpv.clone(), s.is_live)
     };
-    if cmd.is_empty() {
-        return Err("empty command".into());
-    }
-    let head = cmd[0]
-        .as_str()
-        .ok_or_else(|| "first arg must be string".to_string())?;
-    if !MPV_ALLOWED_COMMANDS.contains(&head) {
-        return Err(format!("mpv command not allowed: {}", head));
-    }
-    let tail: Vec<String> = cmd[1..].iter().map(value_to_arg).collect();
+    let (head, tail) = validate_mpv_command_argv(&cmd)?;
     if head == "loadfile" && !is_live {
         if let Some(url) = tail.first() {
             let _ = mpv.set_property("network-timeout", network_timeout_for(url));
         }
     }
     let mut argv: Vec<&str> = Vec::with_capacity(tail.len() + 1);
-    argv.push(head);
+    argv.push(head.as_str());
     for s in &tail {
         argv.push(s.as_str());
     }
@@ -2919,15 +3359,523 @@ const MPV_ALLOWED_COMMANDS: &[&str] = &[
     "frame-back-step",
     "loadfile",
     "ao-reload",
+    "script-reload",
+    "change-list",
+    "keypress",
+    "keydown",
+    "keyup",
+    "show-text",
+    "show-progress",
     // Auto-sync's live tap writes the buffered minute to a temp file.
     "dump-cache",
     // Writes a line into mpv's log, which is the only log a release build keeps.
     // The player uses it to name the control behind each pause/play so a user's
     // log explains itself.
     "print-text",
+    "script-binding",
+    "script-message",
+    "script-message-to",
 ];
 
+const MPV_CONSOLE_ALLOWED_COMMANDS: &[&str] = &[
+    "af",
+    "vf",
+    "seek",
+    "stop",
+    "frame-step",
+    "frame-back-step",
+    "ao-reload",
+    "script-reload",
+    "change-list",
+    "show-text",
+    "show-progress",
+    "print-text",
+    "script-binding",
+    "script-message",
+    "script-message-to",
+    "add",
+    "cycle",
+    "cycle-values",
+    "multiply",
+    "set",
+];
+
+const MPV_CONSOLE_PROPERTY_COMMANDS: &[&str] = &[
+    "set",
+    "add",
+    "cycle",
+    "cycle-values",
+    "multiply",
+    "change-list",
+];
+
+fn validate_console_command_argv(cmd: &[Value]) -> Result<Vec<String>, String> {
+    let args: Vec<String> = cmd.iter().map(value_to_arg).collect();
+    if args.is_empty() {
+        return Err("empty command".into());
+    }
+    let mut idx = 0;
+    while idx < args.len() && MPV_COMMAND_PREFIXES.contains(&args[idx].as_str()) {
+        if args[idx] == "async" {
+            return Err("async prefix is not supported in console".into());
+        }
+        idx += 1;
+    }
+    let real_cmd = args
+        .get(idx)
+        .ok_or_else(|| "missing command after prefixes".to_string())?
+        .as_str();
+    if !MPV_CONSOLE_ALLOWED_COMMANDS.contains(&real_cmd) {
+        return Err(format!("console command not allowed: {}", real_cmd));
+    }
+    if MPV_CONSOLE_PROPERTY_COMMANDS.contains(&real_cmd) {
+        let mut prop_idx = idx + 1;
+        if real_cmd == "cycle-values"
+            && args
+                .get(prop_idx)
+                .map(|s| s.trim_matches(|c| c == '"' || c == '\''))
+                == Some("!reverse")
+        {
+            prop_idx += 1;
+        }
+        let prop = args
+            .get(prop_idx)
+            .ok_or_else(|| format!("{} requires a property name", real_cmd))?;
+        if mpv_property_blocked(prop) {
+            return Err(format!("property blocked: {}", prop));
+        }
+    }
+    Ok(args)
+}
+
+#[tauri::command]
+pub async fn mpv_console_command(
+    state: State<'_, MpvState>,
+    cmd: Vec<Value>,
+) -> Result<(), String> {
+    let (mpv, is_live, _linux_hdr_embedded) = {
+        let g = state.inner.lock().await;
+        let s = g.as_ref().ok_or_else(|| "mpv not started".to_string())?;
+        #[cfg(target_os = "linux")]
+        let linux_hdr = s.linux_hdr_embedded;
+        #[cfg(not(target_os = "linux"))]
+        let linux_hdr = false;
+        (s.mpv.clone(), s.is_live, linux_hdr)
+    };
+    let args = validate_console_command_argv(&cmd)?;
+    let mut idx = 0;
+    while idx < args.len() && MPV_COMMAND_PREFIXES.contains(&args[idx].as_str()) {
+        idx += 1;
+    }
+    let real_cmd = args.get(idx).map(|s| s.as_str());
+    let mut prop_idx = idx + 1;
+    if real_cmd == Some("cycle-values")
+        && args
+            .get(prop_idx)
+            .map(|s| s.trim_matches(|c| c == '"' || c == '\''))
+            == Some("!reverse")
+    {
+        prop_idx += 1;
+    }
+    #[cfg(target_os = "linux")]
+    if _linux_hdr_embedded
+        && real_cmd.is_some_and(|c| MPV_CONSOLE_PROPERTY_COMMANDS.contains(&c))
+    {
+        if let Some(prop) = args.get(prop_idx) {
+            if crate::linux_hdr_embed::protected_output_property(prop) {
+                return Err("native embedded HDR output is fixed for this session; restart playback to change HDR mode".into());
+            }
+        }
+    }
+    let is_aid_cmd = matches!(real_cmd, Some("set") | Some("cycle") | Some("cycle-values"))
+        && matches!(
+            args.get(prop_idx).map(|s| s.as_str()),
+            Some("aid") | Some("audio")
+        );
+    let prev_aid = if is_aid_cmd && !is_live {
+        mpv.get_property::<String>("aid").ok()
+    } else {
+        None
+    };
+    let argv: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    mpv_argv_command(&mpv, &argv)?;
+    if is_aid_cmd && !is_live {
+        let next_aid = mpv.get_property::<String>("aid").ok();
+        if next_aid != prev_aid && next_aid.as_deref() != Some("no") {
+            resync_audio_after_switch(&mpv);
+        }
+    }
+    Ok(())
+}
+
+fn split_unquoted_semicolons(s: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut at_token_start = true;
+    let mut start = 0;
+    for (idx, ch) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == '\\' && q == '"' {
+                escaped = true;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+                at_token_start = false;
+            }
+            continue;
+        }
+        if at_token_start && ch == '`' {
+            // Fail closed on unquoted mpv custom backtick quotes
+            return None;
+        }
+        if at_token_start && (ch == '"' || ch == '\'') {
+            quote = Some(ch);
+            at_token_start = false;
+        } else if ch == '#' {
+            parts.push(&s[start..idx]);
+            return Some(parts);
+        } else if ch == ';' {
+            parts.push(&s[start..idx]);
+            start = idx + 1;
+            at_token_start = true;
+        } else if ch.is_ascii_whitespace() {
+            at_token_start = true;
+        } else {
+            at_token_start = false;
+        }
+    }
+    if quote.is_some() || escaped {
+        return None;
+    }
+    parts.push(&s[start..]);
+    Some(parts)
+}
+
+const INPUT_CONF_ALLOWED_COMMANDS: &[&str] = &[
+    "seek",
+    "revert-seek",
+    "stop",
+    "frame-step",
+    "frame-back-step",
+    "playlist-next",
+    "playlist-prev",
+    "sub-step",
+    "sub-seek",
+    "sub-reload",
+    "rescan-external-files",
+    "screenshot",
+    "ab-loop",
+    "drop-buffers",
+    "ignore",
+    "af",
+    "vf",
+    "ao-reload",
+    "script-reload",
+    "show-text",
+    "show-progress",
+    "print-text",
+    "script-binding",
+    "script-message",
+    "script-message-to",
+    "add",
+    "cycle",
+    "cycle-values",
+    "multiply",
+    "set",
+    "change-list",
+    "apply-profile",
+];
+
+fn sanitize_input_conf_line_allowed(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() || t.starts_with('#') || t.starts_with("//") {
+        return true;
+    }
+    // First ASCII whitespace-separated token is the key
+    let Some(pos) = t.find(|c: char| c.is_ascii_whitespace()) else {
+        return true;
+    };
+    let mut rest = t[pos..].trim_start();
+    // Strip optional {section} after the key (mpv documented syntax: <key> [{section}] <cmd>)
+    if rest.starts_with('{') {
+        if let Some(end) = rest.find('}') {
+            rest = rest[end + 1..].trim_start();
+        }
+    }
+    let Some(parts) = split_unquoted_semicolons(rest) else {
+        return false;
+    };
+    for part in parts {
+        let mut tokens = part
+            .split(|c: char| c.is_ascii_whitespace())
+            .filter(|s| !s.is_empty());
+        let mut cmd_name = None;
+        for tok in &mut tokens {
+            let norm = tok
+                .trim_matches(|c| c == '"' || c == '\'')
+                .to_ascii_lowercase()
+                .replace('_', "-");
+            if norm.is_empty() {
+                continue;
+            }
+            if norm == "repeatable"
+                || norm == "nonrepeatable"
+                || norm == "non-repeatable"
+                || MPV_COMMAND_PREFIXES.contains(&norm.as_str())
+            {
+                continue;
+            }
+            cmd_name = Some(norm);
+            break;
+        }
+        let Some(name) = cmd_name else {
+            continue;
+        };
+        if !INPUT_CONF_ALLOWED_COMMANDS.contains(&name.as_str()) {
+            return false;
+        }
+        if MPV_CONSOLE_PROPERTY_COMMANDS.contains(&name.as_str()) || name == "change-list" {
+            let mut arg_tok = tokens.next();
+            if name == "cycle-values"
+                && arg_tok.map(|s| s.trim_matches(|c| c == '"' || c == '\'')) == Some("!reverse")
+            {
+                arg_tok = tokens.next();
+            }
+            let Some(prop) = arg_tok.map(|p| p.trim_matches(|c| c == '"' || c == '\'')) else {
+                return false;
+            };
+            if mpv_property_blocked(prop) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn sanitize_input_conf_content(content: &str) -> String {
+    content
+        .lines()
+        .filter(|line| sanitize_input_conf_line_allowed(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn fnv1a_64(data: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+#[tauri::command]
+pub async fn mpv_keypress(state: State<'_, MpvState>, key: String) -> Result<(), String> {
+    let mpv = {
+        let g = state.inner.lock().await;
+        let s = g.as_ref().ok_or_else(|| "mpv not started".to_string())?;
+        s.mpv.clone()
+    };
+    mpv_argv_command(&mpv, &["keypress", key.as_str()])
+}
+
+#[tauri::command]
+pub async fn mpv_write_input_conf(app: AppHandle, content: String) -> Result<String, String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tauri::Manager;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let sanitized = sanitize_input_conf_content(&content);
+    let hash = fnv1a_64(sanitized.as_bytes());
+    let filename = format!("harbor-input-{:016x}.conf", hash);
+    let path = dir.join(&filename);
+    if path.is_file() {
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    } else {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = dir.join(format!(".{}.{}.{}.tmp", filename, std::process::id(), seq));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let write_res = (|| -> std::io::Result<()> {
+            let mut f = opts.open(&tmp_path)?;
+            f.write_all(sanitized.as_bytes())?;
+            f.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.to_string());
+        }
+        if let Err(e) = std::fs::rename(&tmp_path, &path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            if path.is_file() {
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    } else {
+                return Err(e.to_string());
+            }
+        }
+    }
+    // Retain recent hashed configs so an in-flight mpv_start never loses its file; prune only oldest beyond 5
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut old: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_str()?.to_string();
+                if name.starts_with("harbor-input") && name.ends_with(".conf") && name != filename {
+                    let mtime = e.metadata().ok()?.modified().ok()?;
+                    Some((mtime, e.path()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if old.len() > 5 {
+            old.sort_by_key(|(t, _)| *t);
+            let excess = old.len() - 5;
+            for (_, p) in old.into_iter().take(excess) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    Ok(path.to_string_lossy().replace('\\', "/"))
+}
+
+fn validate_custom_file_path(path: &str, kind: &str) -> Result<std::path::PathBuf, String> {
+    let p = std::path::Path::new(path);
+    let check_ext = |target: &std::path::Path| -> Result<(), String> {
+        let ext = target
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let valid_ext = match kind {
+            "shader" => matches!(ext.as_str(), "glsl" | "hook"),
+            "script" => matches!(ext.as_str(), "lua" | "js" | "mjs"),
+            _ => return Err(format!("invalid custom file kind: {}", kind)),
+        };
+        if !valid_ext {
+            return Err(format!("unsupported {} extension: .{}", kind, ext));
+        }
+        Ok(())
+    };
+    check_ext(p)?;
+    if let Ok(canon) = std::fs::canonicalize(p) {
+        check_ext(&canon)?;
+        return Ok(canon);
+    }
+    Ok(p.to_path_buf())
+}
+
+fn ensure_main_webview(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("custom file access is restricted to the main window".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mpv_custom_file_exists(
+    window: tauri::WebviewWindow,
+    path: String,
+    kind: String,
+) -> Result<bool, String> {
+    ensure_main_webview(&window)?;
+    let p = validate_custom_file_path(&path, &kind)?;
+    Ok(p.is_file())
+}
+
+#[tauri::command]
+pub async fn mpv_read_custom_file(
+    window: tauri::WebviewWindow,
+    path: String,
+    kind: String,
+) -> Result<String, String> {
+    ensure_main_webview(&window)?;
+    let p = validate_custom_file_path(&path, &kind)?;
+    if !p.is_file() {
+        return Err("file not found".to_string());
+    }
+    std::fs::read_to_string(&p).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn mpv_write_custom_file(
+    window: tauri::WebviewWindow,
+    path: String,
+    content: String,
+    kind: String,
+) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    ensure_main_webview(&window)?;
+    let p = validate_custom_file_path(&path, &kind)?;
+    if !p.is_file() {
+        return Err("target file not found".to_string());
+    }
+    let canon = std::fs::canonicalize(&p).map_err(|e| e.to_string())?;
+    let orig_perms = std::fs::metadata(&canon).map_err(|e| e.to_string())?.permissions();
+    let parent = canon
+        .parent()
+        .ok_or_else(|| "missing parent directory".to_string())?;
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        ".{}.{}.{}.tmp",
+        canon.file_name().and_then(|n| n.to_str()).unwrap_or("harbor"),
+        std::process::id(),
+        seq
+    );
+    let tmp_path = parent.join(tmp_name);
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp_path).map_err(|e| e.to_string())?;
+        if let Err(e) = f.write_all(content.as_bytes()) {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.to_string());
+        }
+    }
+    if let Err(e) = std::fs::set_permissions(&tmp_path, orig_perms) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, &canon) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
 fn mpv_property_blocked(name: &str) -> bool {
+    // Fail closed on property expansion expressions (${missing:log-file}) or backslash escapes ("lo\u0067-file")
+    if name.contains('$') || name.contains('\\') {
+        return true;
+    }
     let n = name.to_ascii_lowercase();
     let n = n
         .strip_prefix("options/")
@@ -2938,11 +3886,17 @@ fn mpv_property_blocked(name: &str) -> bool {
         "input-",
         "load-scripts",
         "ytdl-raw",
+        "screenshot-dir",
         "screenshot-directory",
         "screenshot-template",
         "sub-add",
         "log-file",
         "terminal",
+        "vo-image-",
+        "record-file",
+        "dump-cache-file",
+        "ao-pcm-file",
+        "watch-later-directory",
     ];
     BLOCKED.iter().any(|b| n.starts_with(b))
 }
@@ -2972,6 +3926,10 @@ pub async fn mpv_set_property(
     let (mpv, is_live) = {
         let g = state.inner.lock().await;
         let session = g.as_ref().ok_or_else(|| "mpv not started".to_string())?;
+        #[cfg(target_os = "linux")]
+        if session.linux_hdr_embedded && crate::linux_hdr_embed::protected_output_property(&name) {
+            return Err("native embedded HDR output is fixed for this session; restart playback to change HDR mode".into());
+        }
         (session.mpv.clone(), session.is_live)
     };
     if mpv_property_blocked(&name) {
@@ -2995,7 +3953,7 @@ pub async fn mpv_set_property(
     Ok(())
 }
 
-fn resync_audio_after_switch(mpv: &Mpv) {
+pub(crate) fn resync_audio_after_switch(mpv: &Mpv) {
     let Ok(pos) = mpv.get_property::<f64>("time-pos") else {
         return;
     };
@@ -3023,6 +3981,87 @@ pub async fn mpv_get_property(state: State<'_, MpvState>, name: String) -> Resul
     })
 }
 
+#[tauri::command]
+pub async fn mpv_get_property_node(
+    state: State<'_, MpvState>,
+    name: String,
+) -> Result<Value, String> {
+    let mpv = {
+        let g = state.inner.lock().await;
+        g.as_ref()
+            .map(|s| s.mpv.clone())
+            .ok_or_else(|| "mpv not started".to_string())?
+    };
+    if let Ok(node) = mpv.get_property::<MpvNode>(&name) {
+        let val = mpv_node_to_json(node);
+        if val != Value::Null {
+            return Ok(val);
+        }
+    }
+    if let Ok(s) = mpv.get_property::<String>(&name) {
+        return Ok(match s.parse::<f64>() {
+            Ok(n) if n.is_finite() => serde_json::json!(n),
+            _ => Value::String(s),
+        });
+    }
+    Err(format!("get {}: property unavailable", name))
+}
+
+#[tauri::command]
+pub async fn mpv_get_properties_batch(
+    state: State<'_, MpvState>,
+    names: Vec<String>,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let mpv = {
+        let g = state.inner.lock().await;
+        g.as_ref()
+            .map(|s| s.mpv.clone())
+            .ok_or_else(|| "mpv not started".to_string())?
+    };
+    let mut out = serde_json::Map::with_capacity(names.len());
+    for name in names {
+        if let Ok(node) = mpv.get_property::<MpvNode>(&name) {
+            let val = mpv_node_to_json(node);
+            if val != Value::Null {
+                out.insert(name, val);
+                continue;
+            }
+        }
+        if let Ok(s) = mpv.get_property::<String>(&name) {
+            let val = match s.parse::<f64>() {
+                Ok(n) if n.is_finite() => serde_json::json!(n),
+                _ => Value::String(s),
+            };
+            out.insert(name, val);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn mpv_get_property_osd(
+    state: State<'_, MpvState>,
+    name: String,
+) -> Result<String, String> {
+    let mpv = {
+        let g = state.inner.lock().await;
+        g.as_ref()
+            .map(|s| s.mpv.clone())
+            .ok_or_else(|| "mpv not started".to_string())?
+    };
+    let name_c = CString::new(name.as_str()).map_err(|e| e.to_string())?;
+    let ptr = unsafe { libmpv2_sys::mpv_get_property_osd_string(mpv.ctx.as_ptr(), name_c.as_ptr()) };
+    if !ptr.is_null() {
+        let s = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        unsafe { libmpv2_sys::mpv_free(ptr as *mut _) };
+        return Ok(s);
+    }
+    if let Ok(s) = mpv.get_property::<String>(&name) {
+        return Ok(s);
+    }
+    Err(format!("property {} unavailable", name))
+}
+
 /// Read structured seekable cache ranges from mpv as a real node array.
 /// mpv_get_property reads properties as strings and cannot represent arrays.
 #[tauri::command]
@@ -3038,7 +4077,8 @@ pub async fn mpv_get_seekable_ranges(state: State<'_, MpvState>) -> Result<Value
         .get_property("demuxer-cache-state")
         .map_err(|_| "seekable-ranges-unavailable".to_string())?;
     let mut state = mpv_node_to_json(node);
-    state.get_mut("seekable-ranges")
+    state
+        .get_mut("seekable-ranges")
         .filter(|ranges| ranges.is_array())
         .map(Value::take)
         .ok_or_else(|| "seekable-ranges-invalid".to_string())
@@ -3304,25 +4344,54 @@ pub async fn mpv_set_hdr_stage(_app: AppHandle, active: bool) -> Result<(), Stri
     Ok(())
 }
 
+/// The monitor a session's video lands on. Embedded mpv is a child of "main"; a
+/// separate window goes to the chosen display, or "main"'s when the setting is
+/// Automatic or the monitor is gone.
+#[cfg(windows)]
+fn session_target_monitor(
+    app: &AppHandle,
+    embed: bool,
+    separate_display: Option<&crate::monitors::MonitorInfo>,
+) -> Option<crate::monitors::ResolvedMonitor> {
+    let main = || {
+        app.get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .and_then(|h| crate::monitors::resolve_for_hwnd(h.0 as isize))
+    };
+    if embed {
+        main()
+    } else {
+        crate::monitors::resolve_or_default(separate_display).or_else(main)
+    }
+}
+
+/// Whether HDR is turned on for the display a session's video lands on. With no
+/// arguments that is the display of Harbor's own window.
 #[tauri::command]
-pub async fn display_hdr_active(_app: AppHandle) -> Result<bool, String> {
+pub async fn display_hdr_active(
+    _app: AppHandle,
+    embed: Option<bool>,
+    separate_display: Option<crate::monitors::MonitorInfo>,
+) -> Result<bool, String> {
     #[cfg(windows)]
     {
-        use tauri::Manager;
-        let window = match _app.get_webview_window("main") {
-            Some(w) => w,
-            None => return Ok(false),
+        let target =
+            session_target_monitor(&_app, embed.unwrap_or(true), separate_display.as_ref())
+                .map(|m| m.hmon.0 as isize);
+        let Some(hmon_raw) = target else {
+            return Ok(false);
         };
-        let hwnd = match window.hwnd() {
-            Ok(h) => h,
-            Err(_) => return Ok(false),
-        };
-        return Ok(crate::monitors::resolve_for_hwnd(hwnd.0 as isize)
-            .map(|m| monitor_hdr_active(m.hmon))
-            .unwrap_or(false));
+        // The player asks this every few seconds while "Automatic, match the
+        // display" is chosen, so the DXGI walk stays off the async workers.
+        return Ok(tokio::task::spawn_blocking(move || {
+            monitor_hdr_active(windows::Win32::Graphics::Gdi::HMONITOR(hmon_raw as *mut _))
+        })
+        .await
+        .unwrap_or(false));
     }
     #[cfg(not(windows))]
     {
+        let _ = (embed, separate_display);
         Ok(false)
     }
 }
@@ -3871,6 +4940,7 @@ pub async fn mpv_clip_save(
     cmd.arg("--no-terminal")
         .arg("--really-quiet")
         .arg("--no-config")
+        .arg("--media-controls=no")
         .arg("--load-scripts=no")
         .arg("--cache=yes")
         .arg("--network-timeout=60")
@@ -4449,6 +5519,17 @@ pub async fn sub_download(
     Ok(path.to_string_lossy().to_string())
 }
 
+#[cfg(target_os = "linux")]
+async fn detach_native_hdr(app: &AppHandle) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(crate::linux_hdr_embed::uninstall());
+    })
+    .map_err(|e| format!("schedule native HDR detach: {e}"))?;
+    rx.await
+        .map_err(|_| "native HDR detach cancelled".to_string())?
+}
+
 #[tauri::command]
 pub async fn mpv_stop(app: AppHandle, state: State<'_, MpvState>) -> Result<(), String> {
     #[cfg(windows)]
@@ -4468,14 +5549,22 @@ pub async fn mpv_stop(app: AppHandle, state: State<'_, MpvState>) -> Result<(), 
         }
         #[cfg(target_os = "linux")]
         {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
-            let _ = app.run_on_main_thread(move || {
-                let _ = crate::mpv_render_linux::uninstall();
+            if session.linux_hdr_embedded {
+                if let Err(error) = detach_native_hdr(&app).await {
+                    *g = Some(session);
+                    return Err(error);
+                }
                 let _ = session.mpv.command("quit", &[]);
-                drop(session);
-                let _ = tx.send(());
-            });
-            let _ = rx.recv_timeout(std::time::Duration::from_millis(4000));
+            } else {
+                let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+                let _ = app.run_on_main_thread(move || {
+                    let _ = crate::mpv_render_linux::uninstall();
+                    let _ = session.mpv.command("quit", &[]);
+                    drop(session);
+                    let _ = tx.send(());
+                });
+                let _ = rx.recv_timeout(std::time::Duration::from_millis(4000));
+            }
         }
         #[cfg(all(not(target_os = "macos"), not(target_os = "linux"), not(windows)))]
         {
@@ -4484,12 +5573,12 @@ pub async fn mpv_stop(app: AppHandle, state: State<'_, MpvState>) -> Result<(), 
         }
         #[cfg(windows)]
         {
-            let was_off = !session.hdr_baseline_on;
+            let flipped = script_flipped_display(session.hdr_baseline_on, &session.hdr_script_seen);
             let session_monitor = session.hdr_monitor;
             let _ = session.mpv.command("quit", &[]);
             drop(session);
             drop(g);
-            restore_display_sdr_if_flipped(&app, was_off, session_monitor).await;
+            restore_display_sdr_if_flipped(&app, flipped, session_monitor).await;
         }
     }
     #[cfg(windows)]
@@ -5262,6 +6351,81 @@ mod event_backoff_tests {
 mod extra_option_parser_tests {
     use super::parse_extra_option_lines;
 
+    fn start_args(extra: serde_json::Value) -> super::MpvStartArgs {
+        let mut base = serde_json::json!({ "url": "https://example.com/video.mkv" });
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(base).unwrap()
+    }
+
+    #[test]
+    fn disk_cache_off_keeps_ram_only_and_blocks_overrides() {
+        use super::{disk_cache_plan, disk_cache_properties, is_disk_cache_option};
+        let base = std::env::temp_dir();
+        for args in [
+            start_args(serde_json::json!({})),
+            start_args(serde_json::json!({ "diskCache": false, "diskCacheDir": "W:/cache" })),
+            start_args(serde_json::json!({ "diskCache": true, "isLive": true })),
+        ] {
+            let plan = disk_cache_plan(&args, &base).unwrap();
+            assert_eq!(plan, None);
+            assert_eq!(
+                disk_cache_properties(plan.as_ref()),
+                vec![("cache-on-disk", "no".to_string())]
+            );
+        }
+        assert!(is_disk_cache_option("cache-on-disk"));
+        assert!(is_disk_cache_option("demuxer-cache-dir"));
+    }
+
+    #[test]
+    fn disk_cache_on_passes_folder_and_cap() {
+        use super::{disk_cache_plan, disk_cache_properties};
+        let base = std::env::temp_dir();
+        let custom = base.join("harbor-disk-cache-custom");
+        let args = start_args(serde_json::json!({
+            "diskCache": true,
+            "diskCacheDir": custom.to_string_lossy(),
+            "diskCacheMaxBytes": 8u64 * 1024 * 1024 * 1024,
+        }));
+        let plan = disk_cache_plan(&args, &base).unwrap().unwrap();
+        assert_eq!(plan.dir, custom.join("harbor-playback-cache"));
+        let props = disk_cache_properties(Some(&plan));
+        let get = |key: &str| {
+            props
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(get("cache-on-disk").as_deref(), Some("yes"));
+        assert_eq!(
+            get("demuxer-cache-dir"),
+            Some(
+                custom
+                    .join("harbor-playback-cache")
+                    .to_string_lossy()
+                    .into_owned()
+            )
+        );
+        let ahead: u64 = get("demuxer-max-bytes").unwrap().parse().unwrap();
+        let back: u64 = get("demuxer-max-back-bytes").unwrap().parse().unwrap();
+        assert_eq!(ahead + back, 8 * 1024 * 1024 * 1024);
+        assert_eq!(props[0].0, "demuxer-cache-dir");
+
+        let default = disk_cache_plan(&start_args(serde_json::json!({ "diskCache": true })), &base)
+            .unwrap()
+            .unwrap();
+        assert_eq!(default.dir, base.join("mpv-cache"));
+        let tiny = start_args(serde_json::json!({ "diskCache": true, "diskCacheMaxBytes": 1 }));
+        assert_eq!(
+            disk_cache_plan(&tiny, &base).unwrap().unwrap().max_bytes,
+            512 * 1024 * 1024
+        );
+        let relative = start_args(serde_json::json!({ "diskCache": true, "diskCacheDir": "rel" }));
+        assert!(disk_cache_plan(&relative, &base).is_err());
+    }
+
     #[test]
     fn blocks_disk_cache_overrides_case_insensitively() {
         use super::is_disk_cache_option;
@@ -5329,6 +6493,49 @@ mod extra_option_parser_tests {
     }
 
     #[test]
+    fn live_streams_keep_advanced_options() {
+        use super::{advanced_option_keys, live_stream_properties};
+        let advanced =
+            advanced_option_keys(Some("--HDR-Compute-Peak=yes\ndither=fruit\n# deband=yes"));
+        let keys: Vec<_> = live_stream_properties(&advanced)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert!(!keys.contains(&"hdr-compute-peak"));
+        assert!(!keys.contains(&"dither"));
+        assert!(keys.contains(&"deband"));
+        assert!(keys.contains(&"interpolation"));
+        assert_eq!(
+            live_stream_properties(&advanced_option_keys(None)).len(),
+            10
+        );
+    }
+
+    #[test]
+    fn mac_edr_keeps_advanced_target_options() {
+        use super::{advanced_option_keys, mac_edr_properties};
+        let none = advanced_option_keys(None);
+        assert_eq!(
+            mac_edr_properties(true, false, &none),
+            vec![
+                ("icc-profile-auto", "no"),
+                ("target-prim", "display-p3"),
+                ("target-trc", "pq"),
+                ("target-peak", "auto"),
+            ]
+        );
+        let advanced = advanced_option_keys(Some("target-peak=400\ntarget-trc pq"));
+        assert_eq!(
+            mac_edr_properties(true, true, &advanced),
+            vec![("icc-profile-auto", "no"), ("target-prim", "bt.2020")]
+        );
+        assert_eq!(
+            mac_edr_properties(false, false, &advanced),
+            vec![("target-prim", "auto")]
+        );
+    }
+
+    #[test]
     fn preserves_duplicates_and_order() {
         assert_eq!(
             parse_extra_option_lines("hwdec=auto\nvolume=50\nhwdec=no"),
@@ -5343,7 +6550,10 @@ mod extra_option_parser_tests {
 
 #[cfg(test)]
 mod script_pre_init_tests {
-    use super::{join_init_only_pairs, split_extra_option_pairs};
+    use super::{
+        join_init_only_pairs, sanitize_input_conf_content, split_extra_option_pairs,
+        validate_console_command_argv, validate_mpv_command_argv,
+    };
 
     #[test]
     fn split_partitions_init_only_keys_and_preserves_order() {
@@ -5367,7 +6577,7 @@ mod script_pre_init_tests {
     #[test]
     fn split_is_case_insensitive_and_folds_load_script_into_scripts() {
         let (init_only, rest) = split_extra_option_pairs(
-            "Scripts=a.lua\nLOAD-SCRIPT=b.lua\nload-script=c.lua\nscale=bilinear\n",
+            "Scripts=a.lua\nLOAD-SCRIPT=b.lua\nload-script=c.lua\nscript=d.lua\nscale=bilinear\n",
         );
         assert_eq!(
             init_only,
@@ -5375,20 +6585,25 @@ mod script_pre_init_tests {
                 ("scripts".to_string(), "a.lua".to_string()),
                 ("scripts".to_string(), "b.lua".to_string()),
                 ("scripts".to_string(), "c.lua".to_string()),
+                ("scripts".to_string(), "d.lua".to_string()),
             ]
         );
         assert_eq!(rest, vec![("scale".to_string(), "bilinear".to_string())]);
     }
 
     #[test]
-    fn join_scripts_uses_platform_separator_and_rejects_empty_entries() {
-        let (init_only, _) =
-            split_extra_option_pairs("scripts=a.lua\nscripts=\nload-script=b.lua\n");
-        let joined = join_init_only_pairs(&init_only);
+    fn join_scripts_uses_platform_separator_deduplicates_and_rejects_empty_entries() {
         let sep = if cfg!(windows) { ";" } else { ":" };
+        let (init_only, _) = split_extra_option_pairs(
+            &format!("scripts=a.lua\nscripts=\nload-script=b.lua\nscript=a.lua\nscripts=b.lua{}c.lua\n", sep),
+        );
+        let joined = join_init_only_pairs(&init_only);
         assert_eq!(
             joined,
-            vec![("scripts".to_string(), format!("a.lua{}b.lua", sep))]
+            vec![(
+                "scripts".to_string(),
+                format!("a.lua{}b.lua{}c.lua", sep, sep)
+            )]
         );
     }
 
@@ -5399,6 +6614,42 @@ mod script_pre_init_tests {
             join_init_only_pairs(&init_only),
             vec![("script-opts".to_string(), "a=1,b=2".to_string())]
         );
+    }
+
+    #[test]
+    fn mpv_command_rejects_prefixes_and_arbitrary_commands() {
+        assert!(validate_mpv_command_argv(&[serde_json::json!("osd-auto"), serde_json::json!("run"), serde_json::json!("x")]).is_err());
+        assert!(validate_mpv_command_argv(&[serde_json::json!("load-script"), serde_json::json!("x.lua")]).is_err());
+        assert!(validate_mpv_command_argv(&[serde_json::json!("set"), serde_json::json!("script"), serde_json::json!("x")]).is_err());
+        assert!(validate_mpv_command_argv(&[serde_json::json!("change-list"), serde_json::json!("ytdl-raw-options"), serde_json::json!("append"), serde_json::json!("exec=calc")]).is_err());
+        assert!(validate_mpv_command_argv(&[serde_json::json!("show-text"), serde_json::json!("hello")]).is_ok());
+    }
+
+    #[test]
+    fn console_command_enforces_prefix_stripping_and_property_blocklist() {
+        assert!(validate_console_command_argv(&[serde_json::json!("set"), serde_json::json!("volume"), serde_json::json!("50")]).is_ok());
+        assert!(validate_console_command_argv(&[serde_json::json!("no-osd"), serde_json::json!("set"), serde_json::json!("volume"), serde_json::json!("50")]).is_ok());
+        assert!(validate_console_command_argv(&[serde_json::json!("no-osd"), serde_json::json!("run"), serde_json::json!("calc.exe")]).is_err());
+        assert!(validate_console_command_argv(&[serde_json::json!("set"), serde_json::json!("script"), serde_json::json!("x.lua")]).is_err());
+        assert!(validate_console_command_argv(&[serde_json::json!("cycle-values"), serde_json::json!("!reverse"), serde_json::json!("log-file"), serde_json::json!("x.log")]).is_err());
+        assert!(validate_console_command_argv(&[serde_json::json!("expand-properties"), serde_json::json!("set"), serde_json::json!("${missing:log-file}"), serde_json::json!("x.log")]).is_err());
+        assert!(validate_console_command_argv(&[serde_json::json!("load-input-conf"), serde_json::json!("x.conf")]).is_err());
+    }
+
+    #[test]
+    fn sanitize_input_conf_strips_run_and_subprocess() {
+        let raw = "g show-text \"Hello; run club\"\nc1 cycle pause # play; keep position\nx run calc.exe\nq \"run\" calc.exe\nl load_script /tmp/a.lua\nx {default} run calc.exe\nd define-section nested \"y run calc.exe\" force\nb1 show-text '\\'; run calc.exe\nb2 show-text `-\"-`; run calc.exe\nb3 set ytdl-raw-options exec=calc\nb4 cycle-values !reverse log-file x.log\nb5 show-text a\"; run calc.exe #\"\nb6 expand-properties set ${missing:log-file} x.log\nb7 set \"lo\\u0067-file\" x.log\ny no-osd subprocess foo; show-text ok\nz {default} seek 5";
+        let sanitized = sanitize_input_conf_content(raw);
+        assert!(sanitized.contains("g show-text \"Hello; run club\""));
+        assert!(sanitized.contains("c1 cycle pause # play; keep position"));
+        assert!(sanitized.contains("z {default} seek 5"));
+        assert!(!sanitized.contains("calc.exe"));
+        assert!(!sanitized.contains("load_script"));
+        assert!(!sanitized.contains("subprocess"));
+        assert!(!sanitized.contains("define-section"));
+        assert!(!sanitized.contains("ytdl-raw-options"));
+        assert!(!sanitized.contains("log-file"));
+        assert!(!sanitized.contains("lo\\u0067-file"));
     }
 
     #[test]

@@ -51,6 +51,7 @@ import { startupMarkOnce } from "@/lib/startup-trace";
 import { MiddleClickScroll } from "@/lib/use-middle-click-scroll";
 import { exitWindowFullscreenOnPlayerClose, toggleWindowFullscreen } from "@/lib/fullscreen-state";
 import { flushCloudSync } from "@/views/player/hooks/use-stremio-sync";
+import { flushDurableStore } from "@/lib/durable-store";
 import { startWriteQueueFlusher } from "@/lib/stremio-write-queue";
 import { expungeLeachedNuvioItemsFromStremio } from "@/lib/stremio";
 import {
@@ -61,6 +62,7 @@ import {
 } from "@/lib/media-server/connections";
 import { synchronizeMediaServer } from "@/lib/media-server/sync";
 import { setNativeMemoryActive } from "@/lib/native-memory";
+import { notifyTrackerStatusChanged } from "@/lib/tracker-status-events";
 import { useOverlayPinned } from "@/lib/overlay-pin";
 import { isMobileWeb, isRemoteRoute } from "@/lib/platform";
 import { makeSafeTauriUnlisten } from "@/lib/tauri-unlisten";
@@ -97,6 +99,8 @@ import { TogetherChatToast } from "@/components/together-chat-toast";
 import { TogetherCursors } from "@/components/together-cursors";
 import { TogetherHostLeavingPrompt } from "@/components/together-host-leaving-prompt";
 import { TogetherInviteToast } from "@/components/together-invite-toast";
+import { TogetherHostMoveGuard } from "@/components/together-host-move-guard";
+import { TogetherRejoinToast } from "@/components/together-rejoin-toast";
 import { TogetherSummonToast } from "@/components/together-summon-toast";
 import { TogetherParticipantLeftToast } from "@/components/together-participant-left-toast";
 import { AnilistSyncToast } from "@/components/anilist/anilist-sync-toast";
@@ -111,6 +115,7 @@ import { AuthProvider, useAuth } from "@/lib/auth";
 import { listMangaProgress } from "@/lib/manga-progress";
 import { ProfilesProvider, useProfiles } from "@/lib/profiles";
 import { syncProfileStats } from "@/lib/social/stats-sync";
+import { useSharesWatchActivity } from "@/lib/social/watch-sharing";
 import { useFeaturedListsSync } from "@/lib/social/use-featured-sync";
 import { useRatingsSync } from "@/lib/social/use-ratings-sync";
 import { useActivitySync } from "@/lib/social/use-activity-sync";
@@ -206,7 +211,6 @@ import { BigPictureEntryButton } from "@/views/big-picture/bp-entry-button";
 import { releaseBigPictureFullscreen } from "@/views/big-picture/use-bp-fullscreen";
 import { getNavFocusTarget } from "@/lib/keyboard-navigation/geometry";
 import { SFX } from "@/lib/sfx";
-import { startMediaSessionWindowTracking } from "@/lib/media-session";
 import { QueueBasket } from "@/components/queue-basket/queue-basket";
 
 // Keep the Music UI outside the core startup graph. These chunks are not loaded
@@ -534,6 +538,12 @@ function HarborMouseCursor() {
 }
 
 export function App({ onReady }: { onReady?: () => void }) {
+  useEffect(() => {
+    if (isMobileWeb() || isRemoteRoute() || !("__TAURI_INTERNALS__" in window)) return;
+    void import("@/lib/manga/upscale/queue")
+      .then(({ startChapterUpscaleQueue }) => startChapterUpscaleQueue())
+      .catch((error) => console.warn("[manga-upscale] queue startup failed", error));
+  }, []);
   return (
     <SettingsProvider syncTorrentEnginePolicy>
       {!isMobileWeb() && !isRemoteRoute() && <HarborMouseCursor />}
@@ -591,6 +601,8 @@ export function App({ onReady }: { onReady?: () => void }) {
                                                         </Suspense>
                                                       )}
                                                       <TogetherInviteToast />
+                                                      <TogetherHostMoveGuard />
+                                                      <TogetherRejoinToast />
                                                       <TogetherFloater />
                                                       <TogetherHostLeavingPrompt />
                                                       <TogetherSummonToast />
@@ -850,6 +862,7 @@ const STATS_SYNC_MIN_GAP_MS = 120000;
 function StatsSyncRunner() {
   const { authKey } = useAuth();
   const { activeId } = useProfiles();
+  const sharing = useSharesWatchActivity();
   useEffect(() => {
     if (!authToken()) return;
     const pid = activeId ?? "default";
@@ -873,6 +886,10 @@ function StatsSyncRunner() {
       window.removeEventListener("focus", onFocus);
     };
   }, [authKey, activeId]);
+  useEffect(() => {
+    if (sharing && authToken())
+      syncProfileStats(authKey, listMangaProgress(activeId ?? "default").length).catch(() => {});
+  }, [sharing, authKey, activeId]);
   return null;
 }
 
@@ -1307,7 +1324,6 @@ function Shell({ onReady }: { onReady?: () => void }) {
       const matchesReset =
         globalMatch === "globalUiScaleReset" || (!uiScaleResetCustom && isDefaultUiScaleReset(e));
       if (!matchesUp && !matchesDown && !matchesReset) return;
-      if (player && matchesReset) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
@@ -1360,7 +1376,7 @@ function Shell({ onReady }: { onReady?: () => void }) {
       window.removeEventListener("wheel", onPinchWheel);
       unbindWheel();
     };
-  }, [player, settings.hotkeys, update]);
+  }, [settings.hotkeys, update]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1380,14 +1396,14 @@ function Shell({ onReady }: { onReady?: () => void }) {
     const onKey = (e: KeyboardEvent) => {
       if (!shouldHandleGlobalKeyboardEvent(e)) return;
       if (e.repeat) return;
-      if (e.key === "F11") {
+      if (findHotkeyMatch(e, settings.hotkeys ?? {}, "Global") === "globalWindowFullscreen") {
         e.preventDefault();
         void toggleWindowFullscreen();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [settings.hotkeys]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
@@ -1404,6 +1420,7 @@ function Shell({ onReady }: { onReady?: () => void }) {
         await Promise.all([
           flushCloudSync().catch(() => {}),
           flushPendingTorrentRemovals().catch(() => {}),
+          flushDurableStore(),
         ]);
         const { invoke } = await import("@tauri-apps/api/core");
         await invoke("harbor_flush_done").catch(() => {});
@@ -1578,6 +1595,11 @@ function Shell({ onReady }: { onReady?: () => void }) {
 
   const playerActive = !!player && !player.sportsDocked && !player.pipDocked;
   useEffect(() => setNativeMemoryActive(playerActive), [playerActive]);
+  const previousTopKind = useRef(topKind);
+  useEffect(() => {
+    if (previousTopKind.current === "player" && topKind === "meta") notifyTrackerStatusChanged();
+    previousTopKind.current = topKind;
+  }, [topKind]);
   useEffect(() => {
     if (!playerActive) void exitWindowFullscreenOnPlayerClose();
   }, [playerActive]);
@@ -1706,7 +1728,6 @@ function Shell({ onReady }: { onReady?: () => void }) {
     "data-layer-inactive": !top ? "" : undefined,
   });
 
-  useEffect(() => startMediaSessionWindowTracking(), []);
   useEffect(() => {
     if (!musicEnabled) return;
     let disposed = false;
@@ -1804,6 +1825,8 @@ function Shell({ onReady }: { onReady?: () => void }) {
 
   const quickLibraryVisible =
     !kid && !kidsTop && !playerActive && !pickerTop && !bigPicture && !immersive && !chromeHidden;
+  const sidebarShown =
+    !settingsTop && !playerActive && !standaloneLive && !pickerTop && layout === "sidebar";
   return (
     <GameAccessProvider
       profile={activeProfile?.id ?? "default"}
@@ -1814,6 +1837,9 @@ function Shell({ onReady }: { onReady?: () => void }) {
     >
       <div
         data-harbor-shell
+        data-sidebar-rail={
+          sidebarShown && settings.sidebarCollapsed && !chromeHidden ? "" : undefined
+        }
         data-games-library={gamesTop ? "" : undefined}
         data-games-layout={gamesTop ? layout : undefined}
         data-games-navigation={gamesTop && gamesNavigationOpen ? "" : undefined}
@@ -1839,11 +1865,7 @@ function Shell({ onReady }: { onReady?: () => void }) {
         className="relative flex h-full"
       >
         <div data-harbor-native-backdrop className="relative flex h-full min-w-0 flex-1">
-          {!settingsTop &&
-            !playerActive &&
-            !standaloneLive &&
-            !pickerTop &&
-            layout === "sidebar" && <Sidebar />}
+          {sidebarShown && <Sidebar />}
           {!settingsTop &&
             !playerActive &&
             !standaloneLive &&
@@ -2186,6 +2208,7 @@ function Shell({ onReady }: { onReady?: () => void }) {
                     <DetailView
                       key={`meta-${meta.id}`}
                       meta={meta}
+                      active={detailTop && !player && !bigPicture}
                       liveContext={metaLiveContext}
                       episodeHint={metaEpisodeHint ?? undefined}
                     />

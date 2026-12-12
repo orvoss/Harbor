@@ -1,3 +1,4 @@
+import { selectionContextForMetaType } from "@/lib/streams/selection";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { PlayerBridge, PlayerSnapshot } from "@/lib/player/bridge";
 import { getPlaybackPosition, usePlaybackFlag } from "@/lib/player/playback-clock";
@@ -25,6 +26,9 @@ export function useStreamSwitcher(params: {
   const { bridgeRef, src, snap, debrids } = params;
   const snapRef = useRef(snap);
   snapRef.current = snap;
+  // An in-place episode change keeps this hook mounted, so a swap reads the current episode, not the first one.
+  const srcRef = useRef(src);
+  srcRef.current = src;
 
   const checkShownRef = useRef(false);
   const [streamCheckOpen, setStreamCheckOpen] = useState(false);
@@ -83,6 +87,7 @@ export function useStreamSwitcher(params: {
 
   const onSwitchStream = useCallback(
     async (stream: ScoredStream) => {
+      const src = srcRef.current;
       const key = stream.infoHash ?? stream.url ?? `${stream.addonId}:${stream.title ?? ""}`;
       setSwapResolvingKey(key);
       swapAcRef.current?.abort();
@@ -91,7 +96,18 @@ export function useStreamSwitcher(params: {
       const hint = src.episode
         ? { season: src.episode.season ?? null, episode: src.episode.episode ?? null }
         : undefined;
-      const r = await resolveStream(stream, debrids, ac.signal, true, false, hint);
+      const selection = selectionContextForMetaType(src.meta.type, stream, hint);
+      const r = await resolveStream(
+        stream,
+        debrids,
+        ac.signal,
+        true,
+        false,
+        hint,
+        true,
+        true,
+        selection,
+      );
       if (ac.signal.aborted) {
         if (swapAcRef.current === ac) setSwapResolvingKey(null);
         return;
@@ -163,6 +179,8 @@ export function useStreamSwitcher(params: {
       setLiveUrl(playUrl);
       setLiveHistoryUrl(r.data.url);
       setLiveStreamRef({
+        selection,
+        fileIdentity: r.data.fileIdentity,
         resolvedFilename:
           r.data.filename ??
           stream.behaviorHints?.filename ??

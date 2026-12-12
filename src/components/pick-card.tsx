@@ -1,6 +1,6 @@
 import { ScoreStack } from "./card-score-stack";
 import { Bookmark, Check } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { TopTenRibbon } from "@/components/top-ten-ribbon";
 import { meta as fetchMeta, narrowMediaType, type Meta } from "@/lib/cinemeta";
 import { useContextMenu, type MembershipContext } from "@/lib/context-menu";
@@ -12,6 +12,7 @@ import {
   hoverPreviewFocus,
   hoverPreviewLeave,
 } from "@/lib/hover-preview/store";
+import { safeFetch } from "@/lib/safe-fetch";
 import { animeKitsuMeta } from "@/lib/providers/anime-kitsu-addon";
 import { useCardScoreState } from "@/components/use-card-score-state";
 import { needsImdbForPoster, needsTmdbForPoster, rpdbPoster } from "@/lib/providers/rpdb";
@@ -29,6 +30,8 @@ import { observe, observeSettled } from "@/lib/visibility";
 import { createRequestScheduler } from "@/lib/request-scheduler";
 import { LocalDot } from "@/components/local-badge";
 import { Poster, useLocalizedPoster } from "./poster";
+import { RowCardWidthContext } from "./row";
+import { PosterFriendRatings } from "@/components/ratings/poster-friend-ratings";
 import { FriendReviewBadges } from "@/components/ratings/friend-review-badges";
 import { useHoverRatingPrefetch } from "@/lib/social/hover-rating-prefetch";
 import { useProfiledEffect } from "./profiled";
@@ -118,6 +121,7 @@ const PosterCard = memo(function PosterCard({
   const openMangaTarget = (m: Meta) => (onOpenManga ? onOpenManga(m) : openManga(m.id));
   const { open: openContextMenu } = useContextMenu();
   const { settings } = useSettings();
+  const rowCardWidth = useContext(RowCardWidthContext);
   const ref = useRef<HTMLButtonElement>(null);
   const expandingCard = useExpandingCard({
     cardRef: ref,
@@ -127,7 +131,12 @@ const PosterCard = memo(function PosterCard({
   });
   const cardStyle: CardHoverStyle =
     kids || !settings.hoverPreviewEnabled ? "none" : settings.cardHoverStyle;
-  useHoverRatingPrefetch(ref, meta.id, meta.type, !kids && settings.hoverPreviewEnabled);
+  useHoverRatingPrefetch(
+    ref,
+    meta.id,
+    meta.type,
+    !kids && settings.hoverPreviewEnabled && !settings.showPosterFriendRatings,
+  );
   const activeCustom = cardStyle === "custom" ? getCustomHover(settings.customHoverId) : null;
   const [hasPeeked, setHasPeeked] = useState(false);
   const inCardHover: CardHoverStyle =
@@ -459,7 +468,7 @@ const PosterCard = memo(function PosterCard({
 
         if (kitsuId) {
           try {
-            const res = await fetch(`https://kitsu.io/api/edge/anime/${kitsuId}`, {
+            const res = await safeFetch(`https://kitsu.io/api/edge/anime/${kitsuId}`, {
               headers: { Accept: "application/vnd.api+json" },
             });
             if (res.ok) {
@@ -563,6 +572,7 @@ const PosterCard = memo(function PosterCard({
           lowResImdb={imdbId}
           ratio="portrait"
           lazy="release"
+          cardWidth={rowCardWidth ?? undefined}
           onError={advancePoster}
           className={`harbor-card-ring rounded-[var(--poster-radius,12px)] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)] transition-[box-shadow] duration-300 group-hover:shadow-[0_24px_48px_-14px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)] ${
             customProps ? customProps.className : cardHoverPosterClass(inCardHover)
@@ -707,25 +717,39 @@ const PosterCard = memo(function PosterCard({
           )}
         </div>
       </div>
-      {!settings.hidePosterTitles && (
-        <div className="flex min-h-9 flex-col justify-end">
-          <p
-            style={{ fontSize: `${(kids ? 15 : 13) * settings.cardTitleScale}px` }}
-            className={
-              kids
-                ? "line-clamp-2 text-[15px] font-bold leading-snug text-[#0e3a43]"
-                : `${reason && !kids ? "line-clamp-1" : "line-clamp-2"} text-[13px] font-medium leading-snug text-ink`
-            }
-          >
-            {preferredTitle || translatedTitle || meta.name}
-          </p>
-          {reason && !kids && (
-            <p
-              className="line-clamp-1 text-[11px] leading-tight text-ink-subtle"
-              title={reasonDetail}
+      {(!settings.hidePosterTitles || (!kids && settings.showPosterFriendRatings)) && (
+        <div data-poster-card-caption className="flex min-w-0 flex-col gap-1">
+          {!settings.hidePosterTitles && (
+            <div
+              className="flex min-h-9 flex-col justify-end"
+              style={
+                !kids && settings.showPosterFriendRatings
+                  ? { height: Math.max(36, 26 * settings.cardTitleScale * 1.375) }
+                  : undefined
+              }
             >
-              {reason}
-            </p>
+              <p
+                style={{ fontSize: `${(kids ? 15 : 13) * settings.cardTitleScale}px` }}
+                className={
+                  kids
+                    ? "line-clamp-2 text-[15px] font-bold leading-snug text-[#0e3a43]"
+                    : `${reason && !kids ? "line-clamp-1" : "line-clamp-2"} text-[13px] font-medium leading-snug text-ink`
+                }
+              >
+                {preferredTitle || translatedTitle || meta.name}
+              </p>
+              {reason && !kids && (
+                <p
+                  className="line-clamp-1 text-[11px] leading-tight text-ink-subtle"
+                  title={reasonDetail}
+                >
+                  {reason}
+                </p>
+              )}
+            </div>
+          )}
+          {!kids && settings.showPosterFriendRatings && (
+            <PosterFriendRatings metaId={meta.id} kind={meta.type} />
           )}
         </div>
       )}

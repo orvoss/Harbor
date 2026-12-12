@@ -1,5 +1,18 @@
 // Newly introduced UI copy remains usable until each locale provides an override.
 const uiFallback: Record<string, string> = {
+  "music.lyrics.providers": "Lyrics providers",
+  "music.lyrics.primary": "Primary lyrics provider",
+  "music.lyrics.primaryHelp": "Used first for synchronized and plain lyrics.",
+  "music.lyrics.fallback": "Experimental fallback",
+  "music.lyrics.neteaseToggle": "Enable NetEase lyrics fallback",
+  "music.lyrics.neteaseHelp":
+    "Optional experimental fallback for missing or unsynced lyrics. Uses an unofficial third-party interface and sends track title and artist to NetEase. Availability may vary.",
+  "music.recovery.copyDiagnostics": "Copy playback diagnostics",
+  "music.recovery.diagnosticsCopied": "Playback diagnostics copied.",
+  "music.recovery.diagnosticsFailed":
+    "Could not copy diagnostics. If a report appears below, copy it manually.",
+  "music.recovery.diagnosticsCollecting": "Collecting playback diagnostics...",
+  "Continuous scrolling": "Continuous scrolling",
   "Search their ratings": "Search their ratings",
   "Other ratings": "Other ratings",
   "No other ratings yet.": "No other ratings yet.",
@@ -23,6 +36,51 @@ const uiFallback: Record<string, string> = {
   "music.linked.loading": "Loading tracks from YouTube Music…",
   "music.linked.mixHelp":
     "This generated Mix saves the current queue as a snapshot. Sync refreshes that snapshot; the lineup may change and does not include endless radio continuations. Local edits are overwritten. Unlink to keep them permanently.",
+  "Status unavailable": "Status unavailable",
+  "Copy message": "Copy message",
+  Copy: "Copy",
+  Copied: "Copied",
+  "Chat appearance": "Chat appearance",
+  "Reset appearance": "Reset appearance",
+  "Chat preview": "Chat preview",
+  "How was the episode?": "How was the episode?",
+  "That ending 😭": "That ending 😭",
+  "Open image": "Open image",
+  "Shared image": "Shared image",
+  "Retry image": "Retry image",
+  "Choose a PNG, JPEG, WebP or GIF image.": "Choose a PNG, JPEG, WebP or GIF image.",
+  "Images must be 8 MB or smaller.": "Images must be 8 MB or smaller.",
+  "Image preview": "Image preview",
+  "Remove image": "Remove image",
+  "Choose image": "Choose image",
+  "Attach image": "Attach image",
+  "Message settings": "Message settings",
+  "The original message is no longer available.": "The original message is no longer available.",
+  "Loading messages…": "Loading messages…",
+  "Retry message": "Retry message",
+  "Reply to message": "Reply to message",
+  "Cancel reply": "Cancel reply",
+  "Could not save this setting.": "Could not save this setting.",
+  "Settings apply to all conversations.": "Settings apply to all conversations.",
+  "Share when you have read messages. When off, you also cannot see other people's read receipts.":
+    "Share when you have read messages. When off, you also cannot see other people's read receipts.",
+  "Read receipts": "Read receipts",
+  "Read receipt settings require an updated messaging server.":
+    "Read receipt settings require an updated messaging server.",
+  "Message sounds": "Message sounds",
+  "Message previews": "Message previews",
+  "Chat width": "Chat width",
+  "Chat height": "Chat height",
+  "Text size": "Text size",
+  "Message spacing": "Message spacing",
+  "Check delivery": "Check delivery",
+  Failed: "Failed",
+  Sent: "Sent",
+  "Sending…": "Sending…",
+  "Send anyway": "Send anyway",
+  "Discard message": "Discard message",
+  "This message may already have been delivered. Sending it again can post it twice.":
+    "This message may already have been delivered. Sending it again can post it twice.",
   "music.linked.mixSyncConfirm":
     "Replace this playlist with the Mix's current queue snapshot? The lineup may change. Local additions, removals, reordering and title edits will be overwritten.",
   "music.linked.source": "Linked to YouTube Music",
@@ -86,6 +144,15 @@ const uiFallback: Record<string, string> = {
   Backdrop: "Backdrop",
   "Episode and Seasons": "Episode and Seasons",
   "Search / Top Match": "Search / Top Match",
+  Synopsis: "Synopsis",
+  "No matching chapters are available on your sources.":
+    "No matching chapters are available on your sources.",
+  "Add a manga source to read chapters.": "Add a manga source to read chapters.",
+  "{count} seasons": "{count} seasons",
+  "Title details are unavailable. Try again later.":
+    "Title details are unavailable. Try again later.",
+  "{count} episodes": "{count} episodes",
+  "Chapter {chapter}": "Chapter {chapter}",
   "Addon and TMDB order used by search results and Top Match.":
     "Addon and TMDB order used by search results and Top Match.",
   "Show source labels on the detail page": "Show source labels on the detail page",
@@ -146,6 +213,17 @@ const uiFallback: Record<string, string> = {
   "Watching an anime you already finished marks it as Rewatching and counts the rewatch, instead of resetting your progress.":
     "Watching an anime you already finished marks it as Rewatching and counts the rewatch, instead of resetting your progress.",
   "Turn on Sync watch progress first.": "Turn on Sync watch progress first.",
+  "This review is no longer available.": "This review is no longer available.",
+  "Spoiler hidden": "Spoiler hidden",
+  "Hide review": "Hide review",
+  "View review and reply": "View review and reply",
+  "View review": "View review",
+  "Show spoiler": "Show spoiler",
+  "Your review": "Your review",
+  "commented on your review": "commented on your review",
+  "liked your review": "liked your review",
+  "{actor} commented on your review of {title}": "{actor} commented on your review of {title}",
+  "{actor} liked your review of {title}": "{actor} liked your review of {title}",
   "Big Picture display": "Big Picture display",
   "Which monitor Big Picture opens on at startup.":
     "Which monitor Big Picture opens on at startup.",
@@ -210,6 +288,23 @@ const uiFallback: Record<string, string> = {
     "Add videos, GIFs, or images from this computer. Videos loop with the sound off, and everything fills the screen.",
   "Nothing added yet. The default screensaver plays until you add one.":
     "Nothing added yet. The default screensaver plays until you add one.",
+  "Remove all": "Remove all",
+  "{count} show": "{count} show",
+  "Manage auto-added shows": "Manage auto-added shows",
+  "Auto-added shows": "Auto-added shows",
+  "{count} shows": "{count} shows",
+  "Could not save your changes. Try again.": "Could not save your changes. Try again.",
+  "New episodes are added while Harbor is open. Removing a show here keeps episodes already in your queue.":
+    "New episodes are added while Harbor is open. Removing a show here keeps episodes already in your queue.",
+  "Search auto-added shows": "Search auto-added shows",
+  "Select visible": "Select visible",
+  "Remove selected": "Remove selected",
+  "Select {title}": "Select {title}",
+  "Stop auto-adding new episodes": "Stop auto-adding new episodes",
+  "Auto-add new episodes to queue": "Auto-add new episodes to queue",
+  "No matching shows.": "No matching shows.",
+  "No shows are set to add new episodes automatically.":
+    "No shows are set to add new episodes automatically.",
   "Add video, GIF, or image": "Add video, GIF, or image",
   "Try it now": "Try it now",
   GIF: "GIF",
@@ -284,6 +379,23 @@ const uiFallback: Record<string, string> = {
   "Experimental access requires a Harbor account with a Tester, Moderator, Admin, or Dev badge.":
     "Experimental access requires a Harbor account with a Tester, Moderator, Admin, or Dev badge.",
   "Checking experimental builds…": "Checking experimental builds…",
+  Likes: "Likes",
+  Comments: "Comments",
+  "Most liked": "Most liked",
+  "Sort ratings": "Sort ratings",
+  "Open review discussion": "Open review discussion",
+  "Resume comment previews": "Resume comment previews",
+  "Pause comment previews": "Pause comment previews",
+  "Next comment": "Next comment",
+  "Review likes": "Review likes",
+  "Review comments": "Review comments",
+  "Open the same review discussion shown in Social Reviews.":
+    "Open the same review discussion shown in Social Reviews.",
+  "Quote on profile": "Quote on profile",
+  "Post a separate profile comment quoting this rating.":
+    "Post a separate profile comment quoting this rating.",
+  "Profile comments are hidden": "Profile comments are hidden",
+  "Profile comments": "Profile comments",
   "Experimental updates are enabled on this device.":
     "Experimental updates are enabled on this device.",
   "Experimental updates are off.": "Experimental updates are off.",
@@ -351,6 +463,13 @@ const uiFallback: Record<string, string> = {
   "Resolving pages": "Resolving pages",
   "Match manga": "Match manga",
   "Choose a match, or select None to skip": "Choose a match, or select None to skip",
+  "Profile picture": "Profile picture",
+  "Preparing image…": "Preparing image…",
+  "Save photo": "Save photo",
+  "PNG, JPG, WebP, or GIF · up to 8 MB.": "PNG, JPG, WebP, or GIF · up to 8 MB.",
+  "Choose a PNG, JPG, WebP, or GIF image.": "Choose a PNG, JPG, WebP, or GIF image.",
+  "Choose an image smaller than 8 MB.": "Choose an image smaller than 8 MB.",
+  "That image is too large or could not be read.": "That image is too large or could not be read.",
   "Search title on {tracker}": "Search title on {tracker}",
   "Select this if you don't want to sync to {tracker}":
     "Select this if you don't want to sync to {tracker}",
@@ -361,6 +480,95 @@ const uiFallback: Record<string, string> = {
   "to reopen this anytime": "to reopen this anytime",
   "Chapter progress": "Chapter progress",
   "Download current page": "Download current page",
+  "Individual pages": "Individual pages",
+  "Page preview": "Page preview",
+  "Delete page": "Delete page",
+  "Delete this saved page from your computer?": "Delete this saved page from your computer?",
+  "Could not delete page": "Could not delete page",
+  "Pages saved on this computer. Phone downloads are stored on your phone.":
+    "Pages saved on this computer. Phone downloads are stored on your phone.",
+  "Could not load or access some saved pages. Try refreshing.":
+    "Could not load or access some saved pages. Try refreshing.",
+  "No individual pages yet": "No individual pages yet",
+  "Save a single page in the manga reader to see it here.":
+    "Save a single page in the manga reader to see it here.",
+  "Show in folder": "Show in folder",
+  "Could not download page": "Could not download page",
+  "Page downloaded": "Page downloaded",
+  "This item is no longer available.": "This item is no longer available.",
+  "Pre-upscale after download": "Pre-upscale after download",
+  "Keep upscaled pages only": "Keep upscaled pages only",
+  "Save only the enhanced individual page when upscaling. Existing originals are removed only after a valid enhanced copy is saved. Turn off to keep both. Full chapter downloads are unchanged.":
+    "Save only the enhanced individual page when upscaling. Existing originals are removed only after a valid enhanced copy is saved. Turn off to keep both. Full chapter downloads are unchanged.",
+  "Clean up originals": "Clean up originals",
+  "Remove up to {n} original individual pages that have valid enhanced copies. This permanently deletes the originals, but keeps all enhanced versions and full chapters.":
+    "Remove up to {n} original individual pages that have valid enhanced copies. This permanently deletes the originals, but keeps all enhanced versions and full chapters.",
+  "Removed {n} originals; kept {kept} unverified originals.":
+    "Removed {n} originals; kept {kept} unverified originals.",
+  "Could not clean up originals": "Could not clean up originals",
+  "Enable manga upscaling to automatically prepare downloaded chapters.":
+    "Enable manga upscaling to automatically prepare downloaded chapters.",
+  "Upscaling queue": "Upscaling queue",
+  Adaptive: "Adaptive",
+  "Mixed models": "Mixed models",
+  "Model not recorded": "Model not recorded",
+  "Model pending": "Model pending",
+  "Requested: {model}": "Requested: {model}",
+  "Fast: {n}": "Fast: {n}",
+  "MangaJaNai: {n}": "MangaJaNai: {n}",
+  "Added to upscaling queue": "Added to upscaling queue",
+  "Pre-upscale": "Pre-upscale",
+  "Pre-upscale all chapters": "Pre-upscale all chapters",
+  "Upscale page": "Upscale page",
+  "Upscale all pages": "Upscale all pages",
+  "Reading takes priority. Chapter enhancements use the cache; individual page exports are saved to disk.":
+    "Reading takes priority. Chapter enhancements use the cache; individual page exports are saved to disk.",
+  "Resume job": "Resume job",
+  "Pause job": "Pause job",
+  "Original page is no longer available": "Original page is no longer available",
+  "Saved page folder is no longer available": "Saved page folder is no longer available",
+  "Could not save enhanced page": "Could not save enhanced page",
+  "Existing enhanced image is invalid": "Existing enhanced image is invalid",
+  "Upscaling failed": "Upscaling failed",
+  "Install the manga upscale model first": "Install the manga upscale model first",
+  "Downloaded chapter is no longer available": "Downloaded chapter is no longer available",
+  "Manga source is no longer available": "Manga source is no longer available",
+  "Page is too large to upscale": "Page is too large to upscale",
+  "No chapter pages are available": "No chapter pages are available",
+  "Chapter added to upscaling queue": "Chapter added to upscaling queue",
+  "{n} remaining": "{n} remaining",
+  "{n} completed": "{n} completed",
+  "Pause upscaling": "Pause upscaling",
+  "Resume upscaling": "Resume upscaling",
+  "Clear completed": "Clear completed",
+  "Reading takes priority. Enhanced pages use the existing cache limit and may be evicted later.":
+    "Reading takes priority. Enhanced pages use the existing cache limit and may be evicted later.",
+  "Could not save upscaling queue": "Could not save upscaling queue",
+  "Retry upscaling": "Retry upscaling",
+  "Resume chapter upscaling": "Resume chapter upscaling",
+  "Pause chapter upscaling": "Pause chapter upscaling",
+  "Remove from queue": "Remove from queue",
+  "Cancel upscaling": "Cancel upscaling",
+  "Upscaling progress": "Upscaling progress",
+  Queued: "Queued",
+  Upscaling: "Upscaling",
+  Paused: "Paused",
+  Completed: "Completed",
+  "Prepare enhanced pages after each chapter finishes downloading. Original images stay unchanged; enhanced pages use the selected upscale model and cache.":
+    "Prepare enhanced pages after each chapter finishes downloading. Original images stay unchanged; enhanced pages use the selected upscale model and cache.",
+  "Download destination": "Download destination",
+  "Choose where to save manga pages.": "Choose where to save manga pages.",
+  "Choose where to download page {n}.": "Choose where to download page {n}.",
+  "Download to PC": "Download to PC",
+  "Download to phone": "Download to phone",
+  "Save to the desktop manga download folder.": "Save to the desktop manga download folder.",
+  "Save to the browser downloads on your phone.": "Save to the browser downloads on your phone.",
+  "Save choice": "Save choice",
+  "Hold the download button to change your choice.":
+    "Hold the download button to change your choice.",
+  "Download page {n}": "Download page {n}",
+  "Page saved on PC": "Page saved on PC",
+  "Page download was not confirmed by the PC": "Page download was not confirmed by the PC",
   "Download page": "Download page",
   "Updating... ({n}/{total})": "Updating... ({n}/{total})",
   "Update all ({n})": "Update all ({n})",
@@ -416,6 +624,9 @@ const uiFallback: Record<string, string> = {
     "A regular expression Harbor tests against each stream title. Every stream that matches gets this badge.",
   "A rule watches for one kind of release and pings the channels you pick. Each rule fires on its own.":
     "A rule watches for one kind of release and pings the channels you pick. Each rule fires on its own.",
+  "Friends’ ratings on posters": "Friends’ ratings on posters",
+  "Show friends who rated a title without hovering.":
+    "Show friends who rated a title without hovering.",
   "A short hand-picked list, plus a box for pasting any badges.json link you were sent.":
     "A short hand-picked list, plus a box for pasting any badges.json link you were sent.",
   "A stream row in the play picker": "A stream row in the play picker",
@@ -1795,7 +2006,6 @@ const uiFallback: Record<string, string> = {
   "games.mods.selectFolder": "games.mods.selectFolder",
   "games.mods.view": "games.mods.view",
   "games.mods.sort": "games.mods.sort",
-  "common.refresh": "common.refresh",
   "games.mods.added": "games.mods.added",
   "games.mods.empty": "games.mods.empty",
   "games.mods.emptyNote": "games.mods.emptyNote",
@@ -2420,12 +2630,7 @@ const uiFallback: Record<string, string> = {
   "Support Stremio, or give to any charity below, and the badge lands on your profile.":
     "Support Stremio, or give to any charity below, and the badge lands on your profile.",
   Halloween: "Halloween",
-  "Temporary seasonal settings for Spooktober.": "Temporary seasonal settings for Spooktober.",
   "Spooktober banner": "Spooktober banner",
-  "Hide the banner, keep it small in the top-right corner of the hero, or show the full banner below the hero.":
-    "Hide the banner, keep it small in the top-right corner of the hero, or show the full banner below the hero.",
-  "Small - Top Right": "Small - Top Right",
-  "Below hero": "Below hero",
   "Resize row headings, titles under poster cards, and the player title independently. You can also lead the player title with the series name instead of the episode.":
     "Resize row headings, titles under poster cards, and the player title independently. You can also lead the player title with the series name instead of the episode.",
   "Card title size": "Card title size",
@@ -3470,6 +3675,11 @@ const uiFallback: Record<string, string> = {
   "Your avatar, banner, and how the whole profile is styled.":
     "Your avatar, banner, and how the whole profile is styled.",
   Remove: "Remove",
+  "Hide shortcut in tooltip": "Hide shortcut in tooltip",
+  "Show shortcut in tooltip": "Show shortcut in tooltip",
+  "Show player shortcuts in tooltips": "Show player shortcuts in tooltips",
+  "Display player shortcuts in tooltips throughout the player.":
+    "Display player shortcuts in tooltips throughout the player.",
   "Customize profile": "Customize profile",
   "Custom font, page background, and a freeform HTML/CSS canvas":
     "Custom font, page background, and a freeform HTML/CSS canvas",
@@ -3512,6 +3722,8 @@ const uiFallback: Record<string, string> = {
   "Off by default. Let visitors see what you have been watching":
     "Off by default. Let visitors see what you have been watching",
   "Share live watching status": "Share live watching status",
+  "Needs Share watch activity on and a public profile.":
+    "Needs Share watch activity on and a public profile.",
   "Show your Simkl card": "Show your Simkl card",
   "Show your Letterboxd card": "Show your Letterboxd card",
   "A–Z": "A–Z",
@@ -3625,6 +3837,284 @@ const uiFallback: Record<string, string> = {
     "Licence texts for bundled software and attribution notices for external data sources. Select any entry to save a copy.",
   "Add up to {n} screenshots to show your theme in action. Screenshots are optional.":
     "Add up to {n} screenshots to show your theme in action. Screenshots are optional.",
+  // P2P diagnostics use the shared English fallback until translations are available.
+  "Could not copy diagnostics to the clipboard. Select and copy them manually.":
+    "Could not copy diagnostics to the clipboard. Select and copy them manually.",
+  "Could not collect P2P diagnostics. Try again.": "Could not collect P2P diagnostics. Try again.",
+  "Copying...": "Copying...",
+  "P2P diagnostics": "P2P diagnostics",
+  "Clipboard access was blocked. Select the JSON below and copy it manually.":
+    "Clipboard access was blocked. Select the JSON below and copy it manually.",
+  "P2P diagnostics JSON": "P2P diagnostics JSON",
+  // Listen Along, tracker feedback, and episode-jumper labels await localized overrides.
+  "Suggest Song": "Suggest Song",
+  "Add to host’s queue": "Add to host’s queue",
+  "Start sharing": "Start sharing",
+  "Let listeners add songs to the queue": "Let listeners add songs to the queue",
+  "Queue additions are unavailable in this session.":
+    "Queue additions are unavailable in this session.",
+  "Song suggestions": "Song suggestions",
+  "Suggested by {name}": "Suggested by {name}",
+  "The host could not receive this request": "The host could not receive this request",
+  "Retry AniList": "Retry AniList",
+  "Loading AniList...": "Loading AniList...",
+  "AniList update failed. Try again.": "AniList update failed. Try again.",
+  "Show episode Jump button": "Show episode Jump button",
+  "Show a floating shortcut to jump to an episode in long lists. Automatically hides during playback.":
+    "Show a floating shortcut to jump to an episode in long lists. Automatically hides during playback.",
+  "Start when everyone is ready": "Start when everyone is ready",
+  "Counts down, then plays for the room": "Counts down, then plays for the room",
+  "Starting together in {n}…": "Starting together in {n}…",
+  "Waiting for {name} to load…": "Waiting for {name} to load…",
+  "{name} lost connection. Waiting for them to come back…":
+    "{name} lost connection. Waiting for them to come back…",
+  "Waiting for {names} to load…": "Waiting for {names} to load…",
+  "Starting in {n}… Cancel": "Starting in {n}… Cancel",
+  "When someone drops": "When someone drops",
+  "Keep playing": "Keep playing",
+  "Always wait": "Always wait",
+  "Everyone else carries on": "Everyone else carries on",
+  "Pauses and waits in rooms of up to 3 people": "Pauses and waits in rooms of up to 3 people",
+  "Pauses and waits up to 2 minutes for them to rejoin":
+    "Pauses and waits up to 2 minutes for them to rejoin",
+  "Waiting for {names} to reconnect…": "Waiting for {names} to reconnect…",
+  "Rejoin watch party": "Rejoin watch party",
+  Rejoin: "Rejoin",
+  "Keep watching": "Keep watching",
+  "Update your relay to use this": "Update your relay to use this",
+  "Only I control playback": "Only I control playback",
+  "Guests can't play, pause or skip": "Guests can't play, pause or skip",
+  "{name} locked playback": "{name} locked playback",
+  "{name} unlocked playback": "{name} unlocked playback",
+  "Only {name} can control playback": "Only {name} can control playback",
+  "{name} paused": "{name} paused",
+  "{name} resumed": "{name} resumed",
+  "{name} skipped to {time}": "{name} skipped to {time}",
+  "{name} skipped": "{name} skipped",
+  Reactions: "Reactions",
+  " · loading": " · loading",
+  " · {n}s behind": " · {n}s behind",
+  " · {n}s ahead": " · {n}s ahead",
+  "−{n}s": "−{n}s",
+  "+{n}s": "+{n}s",
+  // The Harbor Modern picker look. Each language says these in its picker-modern.ts.
+  "Single episode": "Single episode",
+  Batch: "Batch",
+  Subbed: "Subbed",
+  Dubbed: "Dubbed",
+  Dual: "Dual",
+  "More filters": "More filters",
+  "Fewer filters": "Fewer filters",
+  "{n} source so far": "{n} source so far",
+  "{n} sources so far": "{n} sources so far",
+  "{ready} ready to start at once": "{ready} ready to start at once",
+  "No source matches these filters.": "No source matches these filters.",
+  "None of the {n} sources match these filters.": "None of the {n} sources match these filters.",
+  "Harbor's pick is {name} in {resolution}, {size}.":
+    "Harbor's pick is {name} in {resolution}, {size}.",
+  "With these filters, Harbor's pick is {name} in {resolution}, {size}.":
+    "With these filters, Harbor's pick is {name} in {resolution}, {size}.",
+  "Harbor's pick comes from {addon}, in {resolution}, {size}.":
+    "Harbor's pick comes from {addon}, in {resolution}, {size}.",
+  "With these filters, Harbor's pick comes from {addon}, in {resolution}, {size}.":
+    "With these filters, Harbor's pick comes from {addon}, in {resolution}, {size}.",
+  "unknown quality": "unknown quality",
+  "size unknown": "size unknown",
+  "Played last time.": "Played last time.",
+  "In your {providers} library.": "In your {providers} library.",
+  "Cached on {providers}, so it starts at once.": "Cached on {providers}, so it starts at once.",
+  "Cached, so it starts at once.": "Cached, so it starts at once.",
+  "Not cached yet, so {provider} has to fetch it first.":
+    "Not cached yet, so {provider} has to fetch it first.",
+  "Not cached yet.": "Not cached yet.",
+  "Streams from peers.": "Streams from peers.",
+  "Most seeders at {resolution}.": "Most seeders at {resolution}.",
+  "Exactly this episode.": "Exactly this episode.",
+  "A batch.": "A batch.",
+  "With {first} and {second}.": "With {first} and {second}.",
+  "With {format}.": "With {format}.",
+  "In Harbor ranking order.": "In Harbor ranking order.",
+  "In addon order.": "In addon order.",
+  "In Watch Together order, the host's source first.":
+    "In Watch Together order, the host's source first.",
+  "Click a heading to sort by it.": "Click a heading to sort by it.",
+  "Sorted by release, A to Z.": "Sorted by release, A to Z.",
+  "Sorted by release, Z to A.": "Sorted by release, Z to A.",
+  "Sorted by resolution, highest first.": "Sorted by resolution, highest first.",
+  "Sorted by resolution, lowest first.": "Sorted by resolution, lowest first.",
+  "Sorted by seeders, most first.": "Sorted by seeders, most first.",
+  "Sorted by seeders, fewest first.": "Sorted by seeders, fewest first.",
+  "Sorted by size, largest first.": "Sorted by size, largest first.",
+  "Sorted by size, smallest first.": "Sorted by size, smallest first.",
+  "Back to Harbor ranking": "Back to Harbor ranking",
+  "Back to addon order": "Back to addon order",
+  "Back to Watch Together order": "Back to Watch Together order",
+  "The list has changed.": "The list has changed.",
+  Seeders: "Seeders",
+  "Harbor's pick": "Harbor's pick",
+  "Harbor Modern": "Harbor Modern",
+  "Harbor Modern puts the picture and the filters at the side and every source in one list you sort by its headings.":
+    "Harbor Modern puts the picture and the filters at the side and every source in one list you sort by its headings.",
+  "In Harbor Modern it shows file names in full, and the addon's whole description where there is no file name.":
+    "In Harbor Modern it shows file names in full, and the addon's whole description where there is no file name.",
+  "Artwork behind the picker": "Artwork behind the picker",
+  "Fades the title's artwork in behind the whole picker. Harbor Modern only.":
+    "Fades the title's artwork in behind the whole picker. Harbor Modern only.",
+  "Waiting for the video's size": "Waiting for the video's size",
+  "8K video: nothing to add": "8K video: nothing to add",
+  "Shader files are missing. Open Settings, Shaders.":
+    "Shader files are missing. Open Settings, Shaders.",
+  "Film or series": "Film or series",
+  "Full chain": "Full chain",
+  "Lighter upscaler": "Lighter upscaler",
+  "No upscaler": "No upscaler",
+  "Sharpen only": "Sharpen only",
+  "Smart picture": "Smart picture",
+  "Switch Smart picture off in Settings, Shaders to choose shaders yourself.":
+    "Switch Smart picture off in Settings, Shaders to choose shaders yourself.",
+  Faithful: "Faithful",
+  "Keeps the drawing as it is: a neural upscaler, a gentle restore and thinner lines.":
+    "Keeps the drawing as it is: a neural upscaler, a gentle restore and thinner lines.",
+  Stylized: "Stylized",
+  "Hands anime to Anime4K, with the preset chosen under Anime Shaders. Sharper and more processed.":
+    "Hands anime to Anime4K, with the preset chosen under Anime Shaders. Sharper and more processed.",
+  "No neural upscaler. For laptops and older graphics cards.":
+    "No neural upscaler. For laptops and older graphics cards.",
+  "A lighter neural upscaler. Runs on most graphics cards.":
+    "A lighter neural upscaler. Runs on most graphics cards.",
+  "The full chain. Needs a strong graphics card.": "The full chain. Needs a strong graphics card.",
+  "Harbor picks the shaders for each video by itself: one set for anime, one for films and series, matched to the video's resolution.":
+    "Harbor picks the shaders for each video by itself: one set for anime, one for films and series, matched to the video's resolution.",
+  "Enable Smart picture": "Enable Smart picture",
+  "Downloads the shader files it needs once. Your own Anime4K and shader choices rest while this is on.":
+    "Downloads the shader files it needs once. Your own Anime4K and shader choices rest while this is on.",
+  "Downloading the shader files...": "Downloading the shader files...",
+  "Resting: the mpv profile is set to Smooth on weak PCs.":
+    "Resting: the mpv profile is set to Smooth on weak PCs.",
+  "Resting: videos open in an external player.": "Resting: videos open in an external player.",
+  "Resting: RTX Video Super Resolution is on and upscales the video itself.":
+    "Resting: RTX Video Super Resolution is on and upscales the video itself.",
+  "Anime4K, fast": "Anime4K, fast",
+  Upscaler: "Upscaler",
+  "Anime look": "Anime look",
+  Strength: "Strength",
+  "Automatic step-down": "Automatic step-down",
+  "Playback stuttered before, so Smart picture now runs lighter for that kind of video on this computer.":
+    "Playback stuttered before, so Smart picture now runs lighter for that kind of video on this computer.",
+  "If a video stutters, Smart picture runs lighter for that kind of video and remembers it.":
+    "If a video stutters, Smart picture runs lighter for that kind of video and remembers it.",
+  Finishing: "Finishing",
+  "Adaptive sharpening, tuned for each resolution.":
+    "Adaptive sharpening, tuned for each resolution.",
+  "Thinner anime lines": "Thinner anime lines",
+  "Makes line art finer after upscaling. Anime only, with the faithful look.":
+    "Makes line art finer after upscaling. Anime only, with the faithful look.",
+  "The choices follow mpv-anime-build by Chinna95P, and its tuned shader files are used.":
+    "The choices follow mpv-anime-build by Chinna95P, and its tuned shader files are used.",
+  "Smart picture is on and picks the shaders. The choices here rest until you switch it off.":
+    "Smart picture is on and picks the shaders. The choices here rest until you switch it off.",
+  "Running lighter": "Running lighter",
+  "With the mpv profile Maximum quality, Smart picture uses its own scalers and deband while it runs.":
+    "With the mpv profile Maximum quality, Smart picture uses its own scalers and deband while it runs.",
+  "Your debrid had a problem with this torrent. Pick a different source or try again.":
+    "Your debrid had a problem with this torrent. Pick a different source or try again.",
+  "Your debrid couldn't produce a playable link for this file. Pick a different source or try again.":
+    "Your debrid couldn't produce a playable link for this file. Pick a different source or try again.",
+  "MPV Console": "MPV Console",
+  "MPV Console & Log": "MPV Console & Log",
+  "Shaders & VO": "Shaders & VO",
+  "Warnings / Errors": "Warnings / Errors",
+  "Filter...": "Filter...",
+  "Clear console": "Clear console",
+  "Close console": "Close console",
+  "No log messages matching filter.": "No log messages matching filter.",
+  'Type mpv command (e.g. show-text "hello", set volume 80) or press ` to hide...':
+    'Type mpv command (e.g. show-text "hello", set volume 80) or press ` to hide...',
+  "` or Esc to close": "` or Esc to close",
+  "Playback stats · Page {page}": "Playback stats · Page {page}",
+  "Close stats": "Close stats",
+  "Loading statistics...": "Loading statistics...",
+  "Press 0–5 or click tabs to switch": "Press 0–5 or click tabs to switch",
+  "Trailer start time": "Trailer start time",
+  "How long to wait on a slide before the trailer starts playing.":
+    "How long to wait on a slide before the trailer starts playing.",
+  "Invalid file format: '{name}'. Only .glsl and .hook shader files are supported.":
+    "Invalid file format: '{name}'. Only .glsl and .hook shader files are supported.",
+  "Invalid file format: '{name}'. Only .lua and .js script files are supported.":
+    "Invalid file format: '{name}'. Only .lua and .js script files are supported.",
+  "Engine Directives & Scripts are locked": "Engine Directives & Scripts are locked",
+  "HTML5 Engine Active": "HTML5 Engine Active",
+  "Custom mpv options (mpv.conf), input keybindings (input.conf), GLSL shaders, and Lua scripts only run when using the native MPV engine. They have no effect while the player engine is set to HTML5.":
+    "Custom mpv options (mpv.conf), input keybindings (input.conf), GLSL shaders, and Lua scripts only run when using the native MPV engine. They have no effect while the player engine is set to HTML5.",
+  "Switch to MPV": "Switch to MPV",
+  "Caution: HDR Configuration with Custom Directives & Shaders":
+    "Caution: HDR Configuration with Custom Directives & Shaders",
+  "Default HDR Active": "Default HDR Active",
+  "Override Active: {mode}": "Override Active: {mode}",
+  "Go to HDR Settings": "Go to HDR Settings",
+  "Switch HDR to Default Now": "Switch HDR to Default Now",
+  "Engine Directives (mpv.conf)": "Engine Directives (mpv.conf)",
+  "Available only when using the MPV video engine.":
+    "Available only when using the MPV video engine.",
+  "1 line skipped (unrecognized format or command)":
+    "1 line skipped (unrecognized format or command)",
+  "Input Configuration (input.conf)": "Input Configuration (input.conf)",
+  "Enter custom key bindings, one per line (e.g., SPACE cycle pause). Restarts required for changes.":
+    "Enter custom key bindings, one per line (e.g., SPACE cycle pause). Restarts required for changes.",
+  "1 binding formatted correctly": "1 binding formatted correctly",
+  "{n} bindings formatted correctly": "{n} bindings formatted correctly",
+  "{n} lines skipped (unrecognized format or command)":
+    "{n} lines skipped (unrecognized format or command)",
+  "No custom bindings defined. Harbor uses default hotkeys.":
+    "No custom bindings defined. Harbor uses default hotkeys.",
+  "View generated input options": "View generated input options",
+  "GLSL Shaders": "GLSL Shaders",
+  "Add and manage custom GLSL shader paths, one per line. Use 'Add Shader' to browse.":
+    "Add and manage custom GLSL shader paths, one per line. Use 'Add Shader' to browse.",
+  "No custom GLSL shaders added yet.": "No custom GLSL shaders added yet.",
+  "Click '+ Add Shader' below to import your .glsl or .hook shaders.":
+    "Click '+ Add Shader' below to import your .glsl or .hook shaders.",
+  "This shader file could not be found at its saved path. It may have been moved or deleted, causing mpv to fail to load it.":
+    "This shader file could not be found at its saved path. It may have been moved or deleted, causing mpv to fail to load it.",
+  "Edit shader code": "Edit shader code",
+  "Remove shader from Harbor": "Remove shader from Harbor",
+  "Add Shader": "Add Shader",
+  "View generated shader options": "View generated shader options",
+  "# No custom shaders enabled": "# No custom shaders enabled",
+  "Lua Scripts": "Lua Scripts",
+  "Manage custom Lua scripts to extend player functionality. Scripts load when playback starts or restarts.":
+    "Manage custom Lua scripts to extend player functionality. Scripts load when playback starts or restarts.",
+  "No custom Lua scripts added yet.": "No custom Lua scripts added yet.",
+  "Click '+ Add Script' below to import your .lua or .js player scripts.":
+    "Click '+ Add Script' below to import your .lua or .js player scripts.",
+  "This script file could not be found at its saved path. It may have been moved or deleted, causing mpv to fail to load it.":
+    "This script file could not be found at its saved path. It may have been moved or deleted, causing mpv to fail to load it.",
+  "Edit script code": "Edit script code",
+  "Remove script from Harbor": "Remove script from Harbor",
+  "Add Script": "Add Script",
+  "View generated script options": "View generated script options",
+  "# No custom scripts enabled": "# No custom scripts enabled",
+  "Remove from Harbor?": "Remove from Harbor?",
+  "This will remove the file reference from Harbor's settings. The real file on your disk will remain completely untouched.":
+    "This will remove the file reference from Harbor's settings. The real file on your disk will remain completely untouched.",
+  "Failed to read file from disk: {err}": "Failed to read file from disk: {err}",
+  "Failed to save changes to disk: {err}": "Failed to save changes to disk: {err}",
+  "Copy path": "Copy path",
+  "Remove file from Harbor": "Remove file from Harbor",
+  "Loading file from disk...": "Loading file from disk...",
+  lines: "lines",
+  chars: "chars",
+  "Edits write directly to the real file on disk.":
+    "Edits write directly to the real file on disk.",
+  "Save (Ctrl+S)": "Save (Ctrl+S)",
+  "Engine & Scripts": "Engine & Scripts",
+  "Runs vanilla mpv color management without Harbor tonemapping or window overrides. Lets custom HDR shaders, 3DLUTs, and mpv.conf take full control.":
+    "Runs vanilla mpv color management without Harbor tonemapping or window overrides. Lets custom HDR shaders, 3DLUTs, and mpv.conf take full control.",
+  "MPV Playback Statistics": "MPV Playback Statistics",
+  "Display detailed playback metrics, GPU shader render timings, demuxer cache, and stream color pipelines when pressing I.":
+    "Display detailed playback metrics, GPU shader render timings, demuxer cache, and stream color pipelines when pressing I.",
+  "Show mpv's interactive console, live render logs, and command prompt when pressing ` or ~ during playback.":
+    "Show mpv's interactive console, live render logs, and command prompt when pressing ` or ~ during playback.",
 };
 
 export default uiFallback;

@@ -1,6 +1,10 @@
+import readerTools from "./it/reader-tools";
 import seekSteps from "./it/seek-steps";
+import episodeHeatmap from "./it/episode-heatmap";
 import reviews from "./it/reviews";
 import playOrders from "./it/play-orders";
+import pickerModern from "./it/picker-modern";
+import hdrAuto from "./it/hdr-auto";
 import gameRomLibrary from "./it/game-rom-library";
 import gameNotes from "./it/game-notes";
 import gameLibraryRefinements from "./it/game-library-refinements";
@@ -69,6 +73,7 @@ import gameCompanion from "./it/game-companion";
 import gameWow from "./it/game-wow";
 import gameSearch from "./it/game-search";
 import mediaStart from "./it/media-start";
+import christmas from "./it/christmas";
 import spooktober from "./it/spooktober";
 import listenTogether from "./it/listen-together";
 import music from "./it/music";
@@ -99,6 +104,7 @@ import plugins from "./it/plugins";
 import brands from "./it/brands";
 import bpSports from "./it/bp-sports";
 import queueBasket from "./it/queue-basket";
+import smartPicture from "./it/smart-picture";
 import liveWeb from "./it/live-web";
 
 import nytTv from "./it/nyt-tv";
@@ -112,6 +118,7 @@ const it: Record<string, string> = {
   "Age ratings and content notes when playback starts.":
     "Classificazioni per età e avvisi all’avvio della riproduzione.",
   ...gameCommunity,
+  ...episodeHeatmap,
   ...torrentDialog,
   "nav.games": "Giochi",
   "games.explore": "Esplora",
@@ -273,7 +280,10 @@ const it: Record<string, string> = {
   "games.cache.price": "Apri Steam per verificare il prezzo attuale.",
   ...mediaStart,
   ...spooktober,
+  ...christmas,
   ...videoCast,
+  ...castStudio,
+  ...externalAudio,
   ...music,
   ...contextActionsFallback,
 
@@ -371,8 +381,11 @@ const it: Record<string, string> = {
   ...gameRomLibrary,
   ...gameNotes,
   ...playOrders,
+  ...pickerModern,
+  ...hdrAuto,
   ...reviews,
   ...queueBasket,
+  ...smartPicture,
   ...liveWeb,
   ...seekSteps,
   "Refract sync": "Sincronizzazione Refract",
@@ -431,7 +444,10 @@ const it: Record<string, string> = {
   "Refract could not confirm the watchlist change. Try again.":
     "Refract non ha potuto confermare la modifica della lista. Riprova.",
   "Refract HTTP {status}": "Refract HTTP {status}",
+  ...readerTools,
 };
 
 export default it;
 import videoCast from "./it/video-cast";
+import castStudio from "./it/cast-studio";
+import externalAudio from "./it/external-audio";

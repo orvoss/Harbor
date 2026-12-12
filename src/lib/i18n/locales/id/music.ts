@@ -15,6 +15,13 @@ import musicPlaylists from "./music-playlists";
 import musicPossible from "./music-possible";
 import musicLegal from "./music-legal";
 const music: Record<string, string> = {
+  "music.connections.diagnosticsHelp":
+    "Salin informasi pemutaran saat ini dan peristiwa diagnostik terbaru untuk pemecahan masalah.",
+  "music.recovery.copyDiagnostics": "Salin diagnostik pemutaran",
+  "music.recovery.diagnosticsCopied": "Diagnostik pemutaran disalin.",
+  "music.recovery.diagnosticsFailed":
+    "Tidak dapat menyalin diagnostik. Jika laporan muncul di bawah, salin secara manual.",
+  "music.recovery.diagnosticsCollecting": "Mengumpulkan diagnostik pemutaran...",
   "music.xxl.newer": "Angkatan lebih baru",
   "music.xxl.older": "Angkatan lebih lama",
   ...musicMiku,
@@ -293,6 +300,7 @@ const music: Record<string, string> = {
   "music.tab.forYou": "Untuk Anda",
   "music.tab.explore": "Jelajahi",
   "music.tab.library": "Pustaka",
+  "music.tab.sources": "Sumber",
   "music.search.scopeAll": "Semua sumber",
   "music.hero.startCta": "Kelola sumber",
   "music.footer.sourceCount": "{connected} dari {total} terhubung",
@@ -490,6 +498,7 @@ const music: Record<string, string> = {
   "Lyrics earlier": "Lirik lebih awal",
   "Lyrics later": "Lirik lebih lambat",
   "Finding lyrics": "Mencari lirik",
+  "Unsynced lyrics": "Lirik tidak tersinkron",
   "No lyrics for this track": "Tidak ada lirik untuk lagu ini",
   Karaoke: "Karaoke",
   Fullscreen: "Layar penuh",

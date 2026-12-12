@@ -18,18 +18,11 @@ import { CollectionsRow } from "@/components/collections-row";
 import { TmdbNudge } from "@/components/nudge";
 import { Row, ScrollRootContext } from "@/components/row";
 import {
-  addListRow,
   applyHomeRowCustomization,
   effectiveOrder,
-  moveRow,
-  renameRow,
+  homeRowAddonLabel,
+  leadWithUnplacedRows,
   resetHomeRows,
-  toggleCwTop,
-  toggleHeroSource,
-  togglePlayButtonSquare,
-  toggleRowHidden,
-  toggleRowNumerals,
-  toggleSecondaryMoreInfo,
   type HomeRowCustomization,
 } from "@/lib/home-customization";
 import { useCustomLists } from "@/lib/custom-lists";
@@ -86,9 +79,14 @@ import {
   warmCwAnimeIdentities,
 } from "@/lib/cw-anime-identity";
 import { sortCwFinal } from "@/lib/cw-order";
+import { isFurther } from "@/lib/cw-dedupe";
 import { buildCwShareSnapshot } from "@/lib/cw-share-snapshot";
 import { copyText } from "@/lib/clipboard-text";
-import { reconcileCompletedMovies, movieCompletionAliasWarmRows, isCompletedMovieCheckpoint } from "@/lib/cw-movie-completion";
+import {
+  reconcileCompletedMovies,
+  movieCompletionAliasWarmRows,
+  isCompletedMovieCheckpoint,
+} from "@/lib/cw-movie-completion";
 import { cwCacheOwnerKey } from "@/lib/cw-derived-caches";
 import {
   cwAnimeVersion,
@@ -105,6 +103,7 @@ import {
   cwSortKey,
   episodeFromVideoId,
   isAnimeCwItem,
+  isCwAdvanceSource,
   isCwMember,
   libraryIfChanged,
   type LibraryItem,
@@ -140,13 +139,14 @@ import { buildLetterboxdHomeRows } from "@/lib/stremboxd/home-rails";
 import { useMediaFavorites, type MediaEntry } from "@/lib/media-favorites";
 import { useLocalWatchlist } from "@/lib/local-watchlist";
 import { useScrollMemory, useHomeResetTick } from "@/lib/view";
-import { CustomizableRows } from "./home/customizable-rows";
+import { CustomizableRows, RowAddonTag } from "./home/customizable-rows";
 import { CustomizeBar } from "./home/customize-bar";
 import { CWSection } from "./home/cw-section";
 import { NewEpisodesSection } from "./home/new-episodes-section";
 import { useNewEpisodes } from "./home/hooks/use-new-episodes";
 import { useCwAdvance } from "./home/hooks/use-cw-advance";
 import { usePinnedRows } from "./home/hooks/use-pinned-rows";
+import { useHomeRowEdits } from "./home/hooks/use-home-row-edits";
 import {
   buildAnimeHomeRows,
   buildCinemetaRows,
@@ -159,7 +159,7 @@ import type { HomeRow } from "./home/home-types";
 import { mergeLoadedHomeRows } from "./home/merge-loaded-rows";
 import { RowSkeleton } from "./home/row-skeleton";
 import { AddSourceModal } from "@/components/add-source-modal";
-import { updateSourceFolder, type SourceRow } from "@/lib/custom-sources";
+import type { SourceRow } from "@/lib/custom-sources";
 
 function baseCwId(id: string): string {
   return id.replace(/^(series|movie|tmdb):/, "").trim();
@@ -186,16 +186,21 @@ function unrepresentedCwItems(manual: LibraryItem[], pool: LibraryItem[]): Libra
   return out;
 }
 
+const NO_SEASONAL_ROWS: HomeRow[] = [];
+
 export function Home({
   active = true,
   onReady,
   seasonalInvitation,
   seasonalInvitationPlacement = "small",
+  seasonalRows = NO_SEASONAL_ROWS,
 }: {
   active?: boolean;
   onReady?: () => void;
   seasonalInvitation?: ReactNode;
   seasonalInvitationPlacement?: "small" | "below-hero";
+  /** Rows a seasonal event adds to Home; they can be moved and hidden like any other row. */
+  seasonalRows?: HomeRow[];
 }) {
   const selfStarted = isProfilerRunning() ? performance.now() : null;
   const { authKey, user } = useAuth();
@@ -781,18 +786,34 @@ export function Home({
     if (isNuvioProvider) return;
     const pool = [
       ...(!hideSharedCw && settings.cwSources.library
-        ? items.filter((i) => !ANIME_CLOUD_ID.test(i._id)) : []),
+        ? items.filter((i) => !ANIME_CLOUD_ID.test(i._id))
+        : []),
       ...localCwItems.filter((i) => i.external !== "nuvio"),
     ];
-    if (!hideSharedCw) pool.push(...externalCw.filter((row) =>
-      row.external === "trakt" ? settings.cwSources.trakt :
-      row.external === "simkl" ? settings.cwSources.simkl :
-      row.external === "publicmetadb" ? settings.cwSources.publicmetadb : false));
+    if (!hideSharedCw)
+      pool.push(
+        ...externalCw.filter((row) =>
+          row.external === "trakt"
+            ? settings.cwSources.trakt
+            : row.external === "simkl"
+              ? settings.cwSources.simkl
+              : row.external === "publicmetadb"
+                ? settings.cwSources.publicmetadb
+                : false,
+        ),
+      );
     const candidates = movieCompletionAliasWarmRows(pool);
     if (candidates.length > 0)
       void warmCwAnimeIdentities(candidates, { tmdbKey: settings.tmdbKey }).catch(() => {});
-  }, [items, externalCw, localCwItems, hideSharedCw, isNuvioProvider,
-      settings.cwSources, settings.tmdbKey]);
+  }, [
+    items,
+    externalCw,
+    localCwItems,
+    hideSharedCw,
+    isNuvioProvider,
+    settings.cwSources,
+    settings.tmdbKey,
+  ]);
 
   const continueWatching = useMemo(() => {
     const disabledSources = new Set<string>();
@@ -810,6 +831,8 @@ export function Home({
         // Completion evidence from an enabled tracker must remain in the pool
         // until the older local/IMDb/TMDB checkpoint is reconciled.
         if (isCompletedMovieCheckpoint(i)) return true;
+        // A finished series checkpoint is advancement input, never a static card: keep it so the worker resolves it; display hides it meanwhile.
+        if (i.type === "series") return true;
         const offset = i.state?.timeOffset ?? 0;
         const dur = i.state?.duration ?? 0;
         if (offset <= 0 || (i.state?.flaggedWatched ?? 0) > 0) return false;
@@ -818,13 +841,39 @@ export function Home({
       return true;
     });
 
+    // Local checkpoints are a source too, since the Nuvio cloud row can lag: a further episode wins, a same-episode pause only when newer.
+    const eligibleExternal: LibraryItem[] = [];
+    const externalByKey = new Map<string, LibraryItem>();
+    for (const i of externalAllowed) {
+      // Only an eligible external checkpoint may suppress the local fallback; a dismissed or filtered row must not hide a valid local one.
+      if (isCwDismissed(i)) continue;
+      if (!isCwMember(i) && !isCwAdvanceSource(i)) continue;
+      if ((settings.animeOnlyInAnimeRoom || settings.hideContent.anime) && isAnimeCwItem(i))
+        continue;
+      eligibleExternal.push(i);
+      for (const key of [i._id, i._id.replace(/^(series|movie|tmdb):/, ""), ...(i.altIds ?? [])])
+        if (!externalByKey.has(key)) externalByKey.set(key, i);
+    }
+    const rankOf = (i: LibraryItem): number =>
+      (i.state?.season ?? 0) * 100000 + (i.state?.episode ?? 0);
+    const suppressedExternal = new Set<LibraryItem>();
+    const localSources = localCwItems.filter((i) => {
+      if (i.type !== "series" || (i.state?.timeOffset ?? 0) <= 0) return false;
+      const keys = [i._id, i._id.replace(/^(series|movie|tmdb):/, ""), ...(i.altIds ?? [])];
+      const ext = keys.map((key) => externalByKey.get(key)).find(Boolean);
+      if (!ext) return true;
+      const localWins = rankOf(i) > rankOf(ext) || (rankOf(i) === rankOf(ext) && isFurther(i, ext));
+      if (localWins) suppressedExternal.add(ext);
+      return localWins;
+    });
+    const effectiveExternal = eligibleExternal.filter((i) => !suppressedExternal.has(i));
     const cwBase = isNuvioProvider
-      ? externalAllowed
+      ? [...effectiveExternal, ...localSources]
       : hideSharedCw
         ? []
         : [
             ...(settings.cwSources.library ? items.filter((i) => !ANIME_CLOUD_ID.test(i._id)) : []),
-            ...externalAllowed.filter((i) => i.external !== "nuvio"),
+            ...effectiveExternal.filter((i) => i.external !== "nuvio"),
           ];
     // A finished movie must remain in the source pool long enough to veto an
     // OLDER incomplete checkpoint (including one under a verified IMDb/TMDB
@@ -832,13 +881,13 @@ export function Home({
     const cwPool = isNuvioProvider
       ? cwBase
       : [...cwBase, ...localCwItems.filter((i) => i.external !== "nuvio")];
-    const eligible = reconcileCompletedMovies(cwPool).rows
-      .filter(
+    const eligible = reconcileCompletedMovies(cwPool)
+      .rows.filter(
         (i) =>
           (i.type as string) !== "other" &&
           !i._id.startsWith("iptv:") &&
           !isCwDismissed(i) &&
-          isCwMember(i) &&
+          (isCwMember(i) || isCwAdvanceSource(i)) &&
           (!isNuvioProvider ? i.external !== "nuvio" : true) &&
           !((settings.animeOnlyInAnimeRoom || settings.hideContent.anime) && isAnimeCwItem(i)),
       )
@@ -916,6 +965,8 @@ export function Home({
         if (disabledSources.has(i.external)) return false;
         if (i.external === "simkl" || i.external === "trakt" || i.external === "publicmetadb") {
           if (i.upNext || i.waitingForAir || i.caughtUp) return true;
+          // Finished series checkpoints stay available as advancement inputs.
+          if (i.type === "series") return true;
           const offset = i.state?.timeOffset ?? 0;
           const dur = i.state?.duration ?? 0;
           if (offset <= 0 || (i.state?.flaggedWatched ?? 0) > 0) return false;
@@ -1027,15 +1078,24 @@ export function Home({
 
   const copyCurrentCw = useCallback(async (): Promise<boolean> => {
     const sources = {
-      library: !isNuvioProvider && !hideSharedCw && settings.cwSources.library
-        ? items.filter((item) => !ANIME_CLOUD_ID.test(item._id)) : [],
+      library:
+        !isNuvioProvider && !hideSharedCw && settings.cwSources.library
+          ? items.filter((item) => !ANIME_CLOUD_ID.test(item._id))
+          : [],
       local: isNuvioProvider ? [] : localCwItems.filter((item) => item.external !== "nuvio"),
       external: externalCw.filter((item) =>
-        item.external === "nuvio" ? isNuvioProvider :
-          !isNuvioProvider && !hideSharedCw &&
-          (item.external === "simkl" ? settings.cwSources.simkl :
-            item.external === "trakt" ? settings.cwSources.trakt :
-              item.external === "publicmetadb" ? settings.cwSources.publicmetadb : false)),
+        item.external === "nuvio"
+          ? isNuvioProvider
+          : !isNuvioProvider &&
+            !hideSharedCw &&
+            (item.external === "simkl"
+              ? settings.cwSources.simkl
+              : item.external === "trakt"
+                ? settings.cwSources.trakt
+                : item.external === "publicmetadb"
+                  ? settings.cwSources.publicmetadb
+                  : false),
+      ),
       manual: isNuvioProvider ? [] : manualWatchedLibraryItems(),
     };
     const snapshot = buildCwShareSnapshot({
@@ -1057,9 +1117,16 @@ export function Home({
     });
     return copyText(JSON.stringify(snapshot, null, 2));
   }, [
-    items, localCwItems, externalCw, continueWatching, cwItems,
-    isNuvioProvider, hideSharedCw, settings.cwSources,
-    settings.accountProvider, settings.cwPerProfile,
+    items,
+    localCwItems,
+    externalCw,
+    continueWatching,
+    cwItems,
+    isNuvioProvider,
+    hideSharedCw,
+    settings.cwSources,
+    settings.accountProvider,
+    settings.cwPerProfile,
   ]);
 
   useEffect(() => {
@@ -1166,6 +1233,7 @@ export function Home({
     const key = settings.homeRows.heroSource;
     if (!key) return null;
     const all = [
+      ...seasonalRows,
       ...personalRows,
       ...traktRows,
       ...simklRows,
@@ -1177,6 +1245,7 @@ export function Home({
     return hit && hit.metas.some((m) => m.background || m.poster) ? hit : null;
   }, [
     settings.homeRows.heroSource,
+    seasonalRows,
     personalRows,
     traktRows,
     simklRows,
@@ -1324,8 +1393,15 @@ export function Home({
     setTop10Metas(top10);
   }, [top10]);
   const restRows = displayed.rest;
+  const top10Source = shownRows[0]?.name ?? "";
+  const top10Title = top10Source.toLowerCase().includes("top")
+    ? t(top10Source)
+    : t("Top 10 {name}", { name: t(top10Source) });
 
-  const homeRowsCustom = settings.homeRows;
+  const homeRowsCustom = useMemo(
+    () => leadWithUnplacedRows(settings.homeRows, seasonalRows),
+    [settings.homeRows, seasonalRows],
+  );
   const newEpisodesHidden = homeRowsCustom.hidden.includes("new-episodes");
   const {
     episodes: newEpisodes,
@@ -1409,6 +1485,7 @@ export function Home({
   const pinnedRows = usePinnedRows();
   const filterableRows = useMemo(
     () => [
+      ...seasonalRows,
       ...listHomeRows,
       ...collectionHomeRows,
       ...pinnedRows,
@@ -1422,6 +1499,7 @@ export function Home({
       ...animeRows,
     ],
     [
+      seasonalRows,
       listHomeRows,
       collectionHomeRows,
       pinnedRows,
@@ -1470,90 +1548,21 @@ export function Home({
     (next: HomeRowCustomization) => update({ homeRows: next }),
     [update],
   );
-  const handleMove = useCallback(
-    (key: string, delta: -1 | 1) => mutateHomeRows(moveRow(homeRowsCustom, editRows, key, delta)),
-    [homeRowsCustom, editRows, mutateHomeRows],
-  );
-  const handleToggleHidden = useCallback(
-    (key: string) => mutateHomeRows(toggleRowHidden(homeRowsCustom, key)),
-    [homeRowsCustom, mutateHomeRows],
-  );
-  const handleRename = useCallback(
-    (key: string, label: string) => mutateHomeRows(renameRow(homeRowsCustom, key, label)),
-    [homeRowsCustom, mutateHomeRows],
-  );
-  const handleToggleNumerals = useCallback(
-    (key: string) => mutateHomeRows(toggleRowNumerals(homeRowsCustom, key)),
-    [homeRowsCustom, mutateHomeRows],
-  );
-  const handleToggleHero = useCallback(
-    (key: string) => mutateHomeRows(toggleHeroSource(homeRowsCustom, key)),
-    [homeRowsCustom, mutateHomeRows],
-  );
-  const handleAddListRow = useCallback(
-    (listId: string) => mutateHomeRows(addListRow(homeRowsCustom, listId)),
-    [homeRowsCustom, mutateHomeRows],
-  );
-  const handleTogglePlaySquare = useCallback(
-    () => mutateHomeRows(togglePlayButtonSquare(homeRowsCustom)),
-    [homeRowsCustom, mutateHomeRows],
-  );
-  const handleToggleMoreInfo = useCallback(
-    () => mutateHomeRows(toggleSecondaryMoreInfo(homeRowsCustom)),
-    [homeRowsCustom, mutateHomeRows],
-  );
-  const handleToggleCwTop = useCallback(
-    () => mutateHomeRows(toggleCwTop(homeRowsCustom)),
-    [homeRowsCustom, mutateHomeRows],
-  );
-
-  const handleSaveCustomSources = useCallback(
-    (newSources: SourceRow[]) => {
-      const existing = homeRowsCustom.customSources || [];
-      const next = [...existing];
-      for (const ns of newSources) {
-        const idx = next.findIndex((s) => s.id === ns.id);
-        if (idx >= 0) {
-          next[idx] = ns;
-        } else {
-          next.push(ns);
-        }
-      }
-      mutateHomeRows({ ...homeRowsCustom, customSources: next });
-    },
-    [homeRowsCustom, mutateHomeRows],
-  );
-
-  const handleDeleteCustomSource = useCallback(
-    (key: string) => {
-      const id = key.replace(/^source-/, "");
-      mutateHomeRows({
-        ...homeRowsCustom,
-        customSources: (homeRowsCustom.customSources || []).filter((sr) => sr.id !== id),
-      });
-    },
-    [homeRowsCustom, mutateHomeRows],
-  );
-
-  const handleEditFolderImages = useCallback(
-    (
-      sourceId: string,
-      folderId: string,
-      coverImageUrl: string,
-      focusGifUrl: string,
-      layout?: "CLASSIC" | "GRID",
-    ) => {
-      mutateHomeRows({
-        ...homeRowsCustom,
-        customSources: updateSourceFolder(homeRowsCustom.customSources || [], sourceId, folderId, {
-          coverImageUrl: coverImageUrl || null,
-          focusGifUrl: focusGifUrl || null,
-          layout,
-        }),
-      });
-    },
-    [homeRowsCustom, mutateHomeRows],
-  );
+  const {
+    handleMove,
+    handleToggleHidden,
+    handleRename,
+    handleToggleNumerals,
+    handleToggleHero,
+    handleAddListRow,
+    handleTogglePlaySquare,
+    handleToggleMoreInfo,
+    handleToggleCwTop,
+    handleToggleAddonNames,
+    handleSaveCustomSources,
+    handleDeleteCustomSource,
+    handleEditFolderImages,
+  } = useHomeRowEdits({ leadRows: seasonalRows, rows: editRows });
 
   const enabledServices = useMemo(
     () =>
@@ -1677,6 +1686,7 @@ export function Home({
                   onTogglePlaySquare={handleTogglePlaySquare}
                   onToggleMoreInfo={handleToggleMoreInfo}
                   onToggleCwTop={handleToggleCwTop}
+                  onToggleAddonNames={handleToggleAddonNames}
                 />
               </div>
             </div>
@@ -1772,10 +1782,15 @@ export function Home({
                   />
                 )}
                 <Row
-                  title={
-                    (shownRows[0]?.name ?? "").toLowerCase().includes("top")
-                      ? t(shownRows[0]?.name ?? "")
-                      : t("Top 10 {name}", { name: t(shownRows[0]?.name ?? "") })
+                  title={top10Title}
+                  titleExtra={
+                    <RowAddonTag
+                      label={homeRowAddonLabel(
+                        shownRows[0] ?? {},
+                        top10Title,
+                        editMode || !!homeRowsCustom.addonNames,
+                      )}
+                    />
                   }
                   min={180}
                   shape="rank"

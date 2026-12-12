@@ -14,9 +14,12 @@ import {
 } from "./flipbook";
 import { IMAGE_FALLBACK_HEADERS, measureAspect } from "./reader-utils";
 import { chapterImageBlob } from "./chapter-image-cache";
+import { mangaPaperOptions, paperReturnProgress, physicalBookTurn } from "@/lib/manga/book-physics";
+import { createBookLiveImages } from "./book-live-images";
 
 const BASE = "/flipbook";
 const NAME = "harborBook";
+let bookGeneration = 0;
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const hostOf = (u: string): string => {
   try {
@@ -151,6 +154,11 @@ export function BookFlip({
   zoom = 1,
   pageHeaders,
   instantTurns = false,
+  paperPhysics = false,
+  pageAspectRatio,
+  pageOverrides,
+  mappedLeaves = false,
+  decodeOverride,
   onProgress,
   onReady,
   onError,
@@ -165,6 +173,15 @@ export function BookFlip({
   zoom?: number;
   pageHeaders?: Record<string, Record<string, string>>;
   instantTurns?: boolean;
+  paperPhysics?: boolean;
+  /** Smart books crop only their rendered leaf textures. */
+  cropBorders?: boolean;
+  /** Known height / width avoids probing synthetic on-demand PDF texture URLs. */
+  pageAspectRatio?: number;
+  /** Remote-only, same-origin replacement images; does not rebuild the book. */
+  pageOverrides?: (string | null)[];
+  mappedLeaves?: boolean;
+  decodeOverride?: (key: string) => Promise<ImageBitmap>;
   onProgress: (page: number, spread: string) => void;
   onReady?: (api: BookApi) => void;
   onError?: (error: unknown) => void;
@@ -191,6 +208,27 @@ export function BookFlip({
   }
   hostHeadersRef.current = hostHeaders;
   const instRef = useRef<FlipInstance | null>(null);
+  const lastPosition = useRef<{ pages: string[]; resume: number; page: number } | null>(null);
+  const overridesRef = useRef(pageOverrides);
+  overridesRef.current = pageOverrides;
+  const liveImagesEnabled = pageOverrides !== undefined;
+  const updateLiveImages = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!liveImagesEnabled) return;
+    const update = () => live.tick(instRef.current, pages, overridesRef.current ?? []);
+    const live = createBookLiveImages(decodeOverride, update);
+    updateLiveImages.current = update;
+    update();
+    const timer = window.setInterval(update, 50);
+    return () => {
+      window.clearInterval(timer);
+      updateLiveImages.current = () => {};
+      live.dispose();
+    };
+  }, [pages, liveImagesEnabled]);
+  useEffect(() => {
+    updateLiveImages.current();
+  }, [pageOverrides]);
   const wrapRef = useRef<HTMLDivElement>(null);
   const panRef = useRef({ x: 0, y: 0 });
   const zoomRef = useRef(1);
@@ -263,6 +301,19 @@ export function BookFlip({
     ensureStyle();
     let cancelled = false;
     let inst: FlipInstance | null = null;
+    const eventName = paperPhysics ? `${instanceName}-${++bookGeneration}` : instanceName;
+    // A direction change recreates the vendor book. Plain books must resume
+    // the last settled source page, not their original chapter resume point.
+    const oldPosition = lastPosition.current;
+    const start =
+      paperPhysics &&
+      !mappedLeaves &&
+      oldPosition?.pages === pages &&
+      oldPosition.resume === resumePage
+        ? oldPosition.page
+        : resumePage;
+    lastPosition.current = { pages, resume: resumePage, page: start };
+    let initialEvent = true;
 
     const origFetch = window.fetch;
     const origOnPopState = window.onpopstate;
@@ -286,7 +337,11 @@ export function BookFlip({
           (host && hosts.has(host) ? IMAGE_FALLBACK_HEADERS : undefined);
         // Only route chapter images through this temporary fetch hook.
         // Other requests must retain the original Fetch semantics.
-        if (supplied && chapterUrls.has(u) && (!init?.method || init.method.toUpperCase() === "GET")) {
+        if (
+          supplied &&
+          chapterUrls.has(u) &&
+          (!init?.method || init.method.toUpperCase() === "GET")
+        ) {
           return chapterImageBlob(u, supplied).then(
             (blob) => new Response(blob, { status: 200, headers: { "content-type": blob.type } }),
           );
@@ -297,18 +352,48 @@ export function BookFlip({
 
     const onPage = (e: Event) => {
       const d = (e as CustomEvent).detail as { page?: string | number; name?: string } | undefined;
-      if (!d || d.name !== instanceName) return;
-      const spread = String(d.page);
-      const first = Number(spread.split("-")[0]);
-      if (!Number.isFinite(first) || first <= 0) return;
-      report.current(first - 1, spread);
+      if (cancelled || !d || d.name !== eventName) return;
+      const view = inst?.Book;
+      if (paperPhysics && view?.isFlipping?.()) return;
+      // The WebGL front/back leaf indices identify the actual visible spread.
+      // Vendor page labels are derived from its direction-dependent sheet
+      // count and may be stale or offset during a direction change.
+      const left = view?.getLeftPage?.()?.indexB;
+      const right = view?.getRightPage?.()?.indexF;
+      const physical = [left, right]
+        .filter(
+          (i): i is number =>
+            typeof i === "number" && Number.isInteger(i) && i >= 0 && i < pages.length,
+        )
+        .map((i) => i + 1);
+      const nums =
+        paperPhysics && view?.view === 2 && physical.length
+          ? physical
+          : String(d.page)
+              .split("-")
+              .map(Number)
+              .filter((n) => Number.isInteger(n) && n > 0 && n <= pages.length);
+      if (!nums.length) return;
+      const first = Math.min(...nums);
+      // Vendor initialization reports an edge before seeking to startPage.
+      // Do not publish that transient page into the new reading direction.
+      if (paperPhysics && initialEvent) {
+        initialEvent = false;
+        if (!nums.includes(Math.min(pages.length, start + 1))) return;
+      }
+      lastPosition.current = {
+        pages,
+        resume: resumePage,
+        page: (paperPhysics && !mappedLeaves && nums.length > 1 ? Math.max(...nums) : first) - 1,
+      };
+      report.current(first - 1, nums.sort((a, b) => a - b).join("-"));
     };
     window.addEventListener("r3d-pagechange", onPage);
     void (async () => {
       // The flipbook treats an initial 403 as a permanent failed texture even
       // when the reader verifies the image host a moment later. Complete that
       // verification before the flipbook starts its own concurrent page fetches.
-      const firstPage = pages[Math.min(Math.max(resumePage, 0), pages.length - 1)];
+      const firstPage = pages[Math.min(Math.max(start, 0), pages.length - 1)];
       if (isTauri && firstPage) {
         const pageHost = hostOf(firstPage).toLowerCase();
         if (pageHost === "batcave.biz" || pageHost.endsWith(".batcave.biz")) {
@@ -320,7 +405,10 @@ export function BookFlip({
           if (cancelled) return;
         }
       }
-      const aspect = await sampledAspect(pages);
+      const aspect =
+        pageAspectRatio && Number.isFinite(pageAspectRatio)
+          ? pageAspectRatio
+          : await sampledAspect(pages);
       await loadFlipbook();
       if (cancelled || !ref.current) return;
       guardPageLoaded();
@@ -331,9 +419,9 @@ export function BookFlip({
         FB.threejsSrc = `${BASE}/js/libs/three.min.js`;
         FB.flipbookWebGlSrc = `${BASE}/js/flipbook.webgl.min.js`;
       }
-      const singlePageMode = aspect < 1.2 || aspect > 1.9;
+      const singlePageMode = !mappedLeaves && (aspect < 1.2 || aspect > 1.9);
       inst = new Ctor(ref.current, {
-        name: instanceName,
+        name: eventName,
         pages: pages.map((src) => ({ src })),
         // Harbor's Tauri/WebView origin can be http:. The vendor defaults to
         // matchProtocol=true and silently rewrites https: chapter URLs to http:,
@@ -341,16 +429,24 @@ export function BookFlip({
         matchProtocol: false,
         viewMode: "webgl",
         singlePageMode,
-        singlePageModeIfMobile: true,
+        singlePageModeIfMobile: !mappedLeaves,
+        ...(mappedLeaves ? { responsiveView: false } : {}),
         cover: false,
         rightToLeft: rtl,
-        startPage: Math.min(pages.length, Math.max(1, resumePage + 1)),
+        startPage: Math.min(pages.length, Math.max(1, start + 1)),
         sound: true,
         backgroundColor: bg,
         backgroundTransparent: true,
         assets: { flipMp3: `${BASE}/assets/mp3/turnPage.mp3` },
         mobile: { currentPage: { enabled: true } },
-        instantFlip: instantTurns,
+        instantFlip: instantTurns || (paperPhysics && prefersReducedMotion()),
+        ...(paperPhysics
+          ? mangaPaperOptions(
+              pages.length,
+              !isTauri && window.matchMedia("(pointer: coarse)").matches,
+              prefersReducedMotion(),
+            )
+          : {}),
         autoEnableOutline: false,
         autoEnableThumbnail: false,
         lightboxCloseOnBack: false,
@@ -363,6 +459,7 @@ export function BookFlip({
       });
       const local = inst;
       instRef.current = local;
+      updateLiveImages.current();
       local.toggleSound?.(soundOn.current);
       if (zoomRef.current > 1.001) applyZoom(false);
       const snapBack = (view: FlipBookView, dir: "next" | "prev") => {
@@ -385,8 +482,8 @@ export function BookFlip({
         const t0 = performance.now();
         const stepBack = () => {
           if (instRef.current !== local) return;
-          const k = Math.min(1, (performance.now() - t0) / SNAP_BACK_MS);
-          const eased = 1 - Math.pow(1 - k, 3);
+          const k = Math.min(1, (performance.now() - t0) / (paperPhysics ? 280 : SNAP_BACK_MS));
+          const eased = paperPhysics ? paperReturnProgress(k) : 1 - Math.pow(1 - k, 3);
           try {
             page._setAngle?.(from + (rest - from) * eased);
           } catch {
@@ -399,8 +496,9 @@ export function BookFlip({
       };
       ready.current?.({
         goToPage: (n) => {
+          if (cancelled || instRef.current !== local) return;
           try {
-            local?.goToPage?.(n);
+            local?.goToPage?.(n, mappedLeaves ? true : undefined);
           } catch {
             /* noop */
           }
@@ -415,15 +513,22 @@ export function BookFlip({
           }
         },
         next: () => {
+          if (cancelled || instRef.current !== local || local?.Book?.isFlipping?.()) return;
           try {
-            local?.nextPage?.();
+            updateLiveImages.current();
+            // Vendor flip directions are physical, but our API uses reading order.
+            if (physicalBookTurn("next", rtl) === "next") local?.nextPage?.();
+            else local?.prevPage?.();
           } catch {
             /* noop */
           }
         },
         prev: () => {
+          if (cancelled || instRef.current !== local || local?.Book?.isFlipping?.()) return;
           try {
-            local?.prevPage?.();
+            updateLiveImages.current();
+            if (physicalBookTurn("prev", rtl) === "next") local?.nextPage?.();
+            else local?.prevPage?.();
           } catch {
             /* noop */
           }
@@ -440,6 +545,7 @@ export function BookFlip({
           applyTransform(false);
         },
         drag: (progress) => {
+          if (cancelled || instRef.current !== local || local?.Book?.isFlipping?.()) return;
           const view = local?.Book;
           const w = view?.wrapperW ?? 0;
           if (!view || typeof view.onSwipe !== "function" || !(w > 0)) return;
@@ -452,9 +558,12 @@ export function BookFlip({
           }
         },
         dragEnd: (commit, dir) => {
+          if (cancelled || instRef.current !== local || local?.Book?.isFlipping?.()) return;
+          updateLiveImages.current();
+          const physical = physicalBookTurn(dir, rtl);
           const turn = () => {
             try {
-              if (dir === "next") local?.nextPage?.();
+              if (physical === "next") local?.nextPage?.();
               else local?.prevPage?.();
             } catch {
               /* noop */
@@ -467,13 +576,13 @@ export function BookFlip({
           }
           if (commit) {
             try {
-              view.onSwipe(null, "end", dir === "next" ? -1 : 1, 0, 0, 1);
+              view.onSwipe(null, "end", physical === "next" ? -1 : 1, 0, 0, 1);
             } catch {
               turn();
             }
             return;
           }
-          snapBack(view, dir);
+          snapBack(view, physical);
         },
       });
       window.setTimeout(() => {
@@ -499,7 +608,17 @@ export function BookFlip({
       }
       ref.current?.replaceChildren();
     };
-  }, [pages, rtl, bg, resumePage, instanceName]);
+  }, [
+    pages,
+    rtl,
+    bg,
+    resumePage,
+    instanceName,
+    pageAspectRatio,
+    mappedLeaves,
+    paperPhysics,
+    instantTurns,
+  ]);
 
   return (
     <div
@@ -517,7 +636,7 @@ export function BookFlip({
         className="h-full w-full"
         style={{ transformOrigin: "center center", willChange: "transform" }}
       >
-        <div ref={ref} className="harbor-flipbook h-full w-full" />
+        <div ref={ref} data-manga-night-book className="harbor-flipbook h-full w-full" />
       </div>
     </div>
   );

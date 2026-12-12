@@ -38,6 +38,9 @@ export function hookHarness(
       if (!memos[i] || !same(memos[i].deps, deps)) memos[i] = { deps, value: create() };
       return memos[i].value;
     },
+    useCallback(fn: any, deps: any[]) {
+      return react.useMemo(() => fn, deps);
+    },
     useEffect(run: () => any, deps: any[]) {
       const i = ei++;
       if (!effects[i] || !same(effects[i].deps, deps)) pending.push({ i, run, deps });
@@ -64,8 +67,52 @@ export function hookHarness(
       // Final ordering is exercised directly in cw-order.test.ts; hook suites
       // only need the module to exist so they can keep asserting source gating.
       if (name === "@/lib/cw-order") return { sortCwFinal: (items: any[]) => items };
-      if (!(name in mocks)) throw new Error(`Unexpected dependency ${name}`);
-      return mocks[name];
+      if (name in mocks) return mocks[name];
+      if (name === "@/lib/watched-threshold")
+        return {
+          isAnimePlayback: (src: any) =>
+            src.meta.type === "anime" ||
+            src.isAnime === true ||
+            !!src.episode?.kitsuStreamId ||
+            /^(kitsu|mal|anilist|anidb):/.test(src.meta.id),
+          configuredWatchedThreshold: () => null,
+          watchedThreshold: (_settings: any, _anime: boolean, defaultPct: number) => defaultPct,
+          watchedThresholdForId: (_id: string, _anime: any, defaultPct: number) => defaultPct,
+        };
+      if (name === "@/lib/settings")
+        return {
+          useSettings: () => ({
+            settings: { animeWatchedThreshold: null, nonAnimeWatchedThreshold: null },
+          }),
+        };
+      if (name === "@/lib/streams/episode-file")
+        return {
+          playbackEpisodeSpan: (season: any, episode: any) =>
+            season == null || episode == null
+              ? undefined
+              : { season, episode, episodeEnd: episode },
+          verifiedPlaybackFileName: (via: string, filename?: string | null) =>
+            via === "direct" || via === "youtube" ? undefined : (filename ?? undefined),
+        };
+      if (name === "@/lib/streams/selection") {
+        const mediaKindForMetaType = (type: any) =>
+          type === "movie" ? "movie" : type === "series" || type === "anime" ? "series" : undefined;
+        const build = (mediaKind: any, _stream: any, _hint: any, opts?: any) => ({
+          mediaKind,
+          scope: opts?.scope ?? (mediaKind === "movie" ? "title" : "episode"),
+          provenance: opts?.provenance ?? "fallback",
+        });
+        return {
+          mediaKindForMetaType,
+          selectionContextFor: (_stream: any, _hint: any, opts: any) =>
+            build(opts?.mediaKind, _stream, _hint, opts),
+          selectionContextForMetaType: (type: any, stream: any, hint?: any, opts?: any) => {
+            const mediaKind = mediaKindForMetaType(type);
+            return mediaKind ? build(mediaKind, stream, hint, opts) : undefined;
+          },
+        };
+      }
+      throw new Error(`Unexpected dependency ${name}`);
     },
     api,
     ...Object.values(globals),

@@ -1,6 +1,10 @@
+import readerTools from "./ja/reader-tools";
 import seekSteps from "./ja/seek-steps";
+import episodeHeatmap from "./ja/episode-heatmap";
 import reviews from "./ja/reviews";
 import playOrders from "./ja/play-orders";
+import pickerModern from "./ja/picker-modern";
+import hdrAuto from "./ja/hdr-auto";
 import gameRomLibrary from "./ja/game-rom-library";
 import gameNotes from "./ja/game-notes";
 import gameLibraryRefinements from "./ja/game-library-refinements";
@@ -70,6 +74,7 @@ import gameCompanion from "./ja/game-companion";
 import gameWow from "./ja/game-wow";
 import gameSearch from "./ja/game-search";
 import mediaStart from "./ja/media-start";
+import christmas from "./ja/christmas";
 import spooktober from "./ja/spooktober";
 import listenTogether from "./ja/listen-together";
 import music from "./ja/music";
@@ -120,6 +125,7 @@ import plugins from "./ja/plugins";
 import brands from "./ja/brands";
 import bpSports from "./ja/bp-sports";
 import queueBasket from "./ja/queue-basket";
+import smartPicture from "./ja/smart-picture";
 import liveWeb from "./ja/live-web";
 
 import nytTv from "./ja/nyt-tv";
@@ -133,6 +139,7 @@ const ja: Record<string, string> = {
   "Age ratings and content notes when playback starts.":
     "再生開始時に年齢区分と内容に関する注意を表示します。",
   ...gameCommunity,
+  ...episodeHeatmap,
   ...gamePokemon,
   ...torrentDialog,
   "nav.games": "ゲーム",
@@ -296,7 +303,10 @@ const ja: Record<string, string> = {
   "games.cache.price": "現在の価格はSteamで確認してください。",
   ...mediaStart,
   ...spooktober,
+  ...christmas,
   ...videoCast,
+  ...castStudio,
+  ...externalAudio,
   ...music,
   ...contextActionsFallback,
 
@@ -414,8 +424,11 @@ const ja: Record<string, string> = {
   ...gameRomLibrary,
   ...gameNotes,
   ...playOrders,
+  ...pickerModern,
+  ...hdrAuto,
   ...reviews,
   ...queueBasket,
+  ...smartPicture,
   ...liveWeb,
   ...seekSteps,
   "Refract sync": "Refract 同期",
@@ -474,7 +487,10 @@ const ja: Record<string, string> = {
   "Refract could not confirm the watchlist change. Try again.":
     "Refract はウォッチリストの変更を確認できませんでした。再試行してください。",
   "Refract HTTP {status}": "Refract HTTP {status}",
+  ...readerTools,
 };
 
 export default ja;
 import videoCast from "./ja/video-cast";
+import castStudio from "./ja/cast-studio";
+import externalAudio from "./ja/external-audio";

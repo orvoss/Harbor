@@ -194,6 +194,8 @@ const catalog09: Record<string, string> = {
   "Share collection": "컬렉션 공유",
   "Share diagnostics": "진단 정보 공유",
   "Share list": "목록 공유",
+  "Needs Share watch activity on and a public profile.":
+    "시청 활동 공유를 켜고 프로필을 공개해야 합니다.",
   "Share live watching status": "실시간 시청 상태 공유",
   "Share profile": "프로필 공유",
   "Share something with {group}": "{group}에 공유하기",
@@ -268,6 +270,7 @@ const catalog09: Record<string, string> = {
   "Show MDBList score on cards": "카드에 MDBList 점수 표시",
   "Show Metacritic score on cards": "카드에 Metacritic 점수 표시",
   "Show More info button": "추가 정보 버튼 표시",
+  "Show addon names": "애드온 이름 표시",
   "Show P2P status chip": "P2P 상태 칩 표시",
   "Show P2P status overlay": "P2P 상태 오버레이 표시",
   "Show Playlists tab": "재생목록 탭 표시",

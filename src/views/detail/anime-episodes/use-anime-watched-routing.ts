@@ -7,8 +7,9 @@ import {
   setManualWatchedMany,
   type ManualWatchedMeta,
 } from "@/lib/manual-watched";
-import { syncAnimeProgress } from "@/lib/anilist/sync";
-import { syncMalProgress } from "@/lib/mal/sync";
+import { rewindAnimeProgress, syncAnimeProgress } from "@/lib/anilist/sync";
+import { rewindMalProgress, syncMalProgress } from "@/lib/mal/sync";
+import { pushSimklAnimeMarks } from "@/lib/simkl/anime-marks";
 import { useSettings } from "@/lib/settings";
 import { isNuvioSignedIn, isNuvioProviderActive } from "@/lib/nuvio/nuvio-client";
 import {
@@ -42,10 +43,28 @@ export function useAnimeWatchedRouting(meta: Meta, franchise: FranchiseEntry[], 
     return { type: "series", name: m.name, poster: m.poster, background: m.background };
   };
 
-  const markMany = (displayEpisodes: KitsuEpisode[], watched: boolean) => {
+  /** Unmarks pass every row and its shown state so tracker progress rewinds to the last row still watched. */
+  const markMany = (
+    displayEpisodes: KitsuEpisode[],
+    watched: boolean,
+    shown?: { rows: KitsuEpisode[]; isWatched: (ep: KitsuEpisode) => boolean },
+  ) => {
     const eligible = watched ? airedOnly(displayEpisodes, (ep) => ep.airdate) : displayEpisodes;
     if (eligible.length === 0) return;
+    const rewindTarget = (id: string): number | null => {
+      const unmarked = eligible.filter((ep) => (ep.sourceMetaId ?? meta.id) === id);
+      const lowest = Math.min(...unmarked.map((ep) => ep.number));
+      if (!shown || !Number.isFinite(lowest)) return null;
+      let target = 0;
+      for (const ep of shown.rows) {
+        if ((ep.sourceMetaId ?? meta.id) !== id || unmarked.includes(ep)) continue;
+        if (ep.number < lowest && ep.number > target && shown.isWatched(ep)) target = ep.number;
+      }
+      return target;
+    };
     const groups = new Map<string, Array<{ season: number; episode: number }>>();
+    // Tracker counts are in the entry's own numbering, not the mapped provider episode.
+    const highestOwn = new Map<string, number>();
     for (const ep of eligible) {
       const id = ep.sourceMetaId ?? meta.id;
       const list = groups.get(id) ?? [];
@@ -59,11 +78,15 @@ export function useAnimeWatchedRouting(meta: Meta, franchise: FranchiseEntry[], 
       ) {
         list.push({ season: ep.imdbSeason, episode: ep.imdbEpisode });
       }
-      if (primaryS !== 1 && ep.number > 0) {
-        list.push({ season: 1, episode: ep.number });
-      }
       groups.set(id, list);
+      if (primaryE > (highestOwn.get(id) ?? 0)) highestOwn.set(id, primaryE);
     }
+    void pushSimklAnimeMarks(
+      meta.id,
+      ANIME_TRACK_ID.test(meta.id) ? meta.id : null,
+      eligible,
+      watched,
+    );
     for (const [id, eps] of groups) {
       if (watched) recordManualWatchedMeta(id, manualMetaFor(id));
       setManualWatchedMany(id, eps, watched);
@@ -72,8 +95,8 @@ export function useAnimeWatchedRouting(meta: Meta, franchise: FranchiseEntry[], 
           ? trackId
           : id;
       if (watched && ANIME_TRACK_ID.test(syncId)) {
-        const highest = Math.max(...eps.map((e) => e.episode));
-        if (Number.isFinite(highest) && highest > 0) {
+        const highest = highestOwn.get(id) ?? 0;
+        if (highest > 0) {
           const title = manualMetaFor(id).name;
           if (settings.anilistAutoSync)
             void syncAnimeProgress(
@@ -85,6 +108,13 @@ export function useAnimeWatchedRouting(meta: Meta, franchise: FranchiseEntry[], 
             );
           if (settings.malAutoSync)
             void syncMalProgress(syncId, highest, title, undefined, settings.malCountRewatches);
+        }
+      } else if (!watched && ANIME_TRACK_ID.test(syncId)) {
+        // A tracker count means "watched through N", so it drops to the last episode still watched.
+        const target = rewindTarget(id);
+        if (target != null) {
+          if (settings.anilistAutoSync) void rewindAnimeProgress(syncId, target);
+          if (settings.malAutoSync) void rewindMalProgress(syncId, target);
         }
       }
       if (isNuvioSignedIn() && isNuvioProviderActive() && eps.length > 0) {

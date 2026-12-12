@@ -40,6 +40,7 @@ import type { PlayerSrc, PlayEpisode } from "@/lib/view";
 import { ANIME_CLOUD_ID, CLOUD_OK } from "@/lib/stremio";
 import { syncSeriesWatchedToStremio } from "@/lib/stremio-episode-watched";
 import { PLAYBACK_FINISH_RATIO, isPlaybackFinished } from "@/lib/player/playback-end";
+import { configuredWatchedThreshold, isAnimePlayback } from "@/lib/watched-threshold";
 import { playerLoadIdentity } from "@/lib/player/load-identity";
 
 const TICK_MS = 4000;
@@ -83,6 +84,8 @@ type ResumeSession = {
   position: number;
   lastSaved: number;
   refractViewing: { completed: boolean };
+  /** "pushing" while a Stremio watched push is in flight, "done" once it landed this session. */
+  stremioWatched?: "pushing" | "done";
 };
 
 function getNuvioOwnerId(): string | undefined {
@@ -116,6 +119,9 @@ function getNuvioOwnerId(): string | undefined {
 export function useResumeAutosave(params: ResumeAutosaveParams) {
   const { src, snap, season, episode } = params;
   const { settings } = useSettings();
+  const thresholdPct = configuredWatchedThreshold(settings, isAnimePlayback(src));
+  const watchedThresholdPctRef = useRef(thresholdPct);
+  watchedThresholdPctRef.current = thresholdPct;
   const { activeProfile } = useProfiles();
   const ownerId = getNuvioOwnerId() ?? activeProfile?.id;
   const taughtRef = useRef<Set<string>>(new Set());
@@ -162,12 +168,11 @@ export function useResumeAutosave(params: ResumeAutosaveParams) {
   useEffect(
     () =>
       subscribePlaybackClock(() => {
-        const current = activeSessionRef.current;
-        if (!current.ready) return;
+        if (!session.ready) return;
         const pos = getPlaybackPosition();
-        if (pos >= MIN_POSITION_SEC) current.position = pos;
-      }),
-    [],
+        if (pos >= MIN_POSITION_SEC) session.position = pos;
+      }, true),
+    [session],
   );
 
   const canonSeason = (s: PlayerSrc, se?: number): number | undefined =>
@@ -205,7 +210,10 @@ export function useResumeAutosave(params: ResumeAutosaveParams) {
     if (pos < MIN_POSITION_SEC) return;
     const seasonForeign = splitSeasonForeign(s, se);
     const cs = seasonForeign ? se : canonSeason(s, se);
-    const finished = isPlaybackFinished(sn, pos);
+    const thresholdPct = watchedThresholdPctRef.current;
+    const finishRatio = thresholdPct == null ? PLAYBACK_FINISH_RATIO : thresholdPct / 100;
+    const syncRatio = thresholdPct == null ? SYNC_RATIO : thresholdPct / 100;
+    const finished = isPlaybackFinished(sn, pos, finishRatio);
     current.lastSaved = pos * 1000;
     const covered =
       s.episodeSpan && cs === s.episodeSpan.season
@@ -246,25 +254,32 @@ export function useResumeAutosave(params: ResumeAutosaveParams) {
     }
     if (typeof cs === "number") setViewedSeason(id, cs);
     if (isExternalPlaylistId(id)) return;
+    // Playback history is keyed by the raw season, like the picker, switcher and exit hook that read and clear it.
     if (writeSource) {
       if (s.streamRef) {
         savePlayback(
           id,
           { ...s.streamRef, url: s.historyUrl ?? s.url, title: s.meta.name },
-          cs,
+          se,
           ep,
         );
       } else {
-        savePlayback(id, { title: s.meta.name, parsedTitle: s.meta.name }, cs, ep);
+        savePlayback(id, { title: s.meta.name, parsedTitle: s.meta.name }, se, ep);
       }
     }
-    if (
+    const seriesFinished =
       (s.meta.type === "series" || s.meta.type === "anime" || isAnimeId(id)) &&
       typeof cs === "number" &&
       typeof ep === "number" &&
-      finished &&
-      !isManuallyWatched(id, cs, ep)
-    ) {
+      finished;
+    // An anime entry's page reads its rows at the entry's own season, which is not the
+    // provider season when the entry is a later season or part of the show.
+    const watchedSeasons = !seriesFinished
+      ? []
+      : isAnimeId(id) && typeof se === "number" && se !== cs
+        ? [cs, se]
+        : [cs];
+    if (seriesFinished && watchedSeasons.some((season) => !isManuallyWatched(id, season, ep))) {
       recordManualWatchedMeta(id, {
         type: "series",
         name: s.meta.name,
@@ -272,8 +287,19 @@ export function useResumeAutosave(params: ResumeAutosaveParams) {
         background: s.meta.background,
       });
       for (const coveredEpisode of covered.length ? covered : [ep])
-        setManualWatched(id, cs, coveredEpisode, true);
-      void syncSeriesWatchedToStremio(s.meta, rv ? rid : null);
+        for (const season of watchedSeasons) setManualWatched(id, season, coveredEpisode, true);
+    }
+    // Kept apart from the local mark so a failed push retries on the next tick.
+    if (seriesFinished && current.stremioWatched == null && isManuallyWatched(id, cs, ep)) {
+      current.stremioWatched = "pushing";
+      void syncSeriesWatchedToStremio(s.meta, rv ? rid : null).then(
+        (ok) => {
+          current.stremioWatched = ok ? "done" : undefined;
+        },
+        () => {
+          current.stremioWatched = undefined;
+        },
+      );
     }
     if (s.meta.type === "movie" && finished) {
       setMovieWatchedLocal(id, true);
@@ -349,7 +375,7 @@ export function useResumeAutosave(params: ResumeAutosaveParams) {
       s.meta.type === "movie" &&
       sn.durationSec > 0 &&
       pos >= REWATCH_RESUME_SEC &&
-      pos / sn.durationSec < PLAYBACK_FINISH_RATIO &&
+      pos / sn.durationSec < finishRatio &&
       (movieWasWatched || localCwEntry(id, true, current.ownerId) !== null);
     if (rewatchMovie && movieWasWatched) setMovieWatchedLocal(id, false);
     if (
@@ -385,7 +411,7 @@ export function useResumeAutosave(params: ResumeAutosaveParams) {
     const profile = activeProfileId();
     const anilistSession = getAnilistSession();
     const malSession = getMalSession();
-    const syncReady = finished || (sn.durationSec > 0 && pos / sn.durationSec >= SYNC_RATIO);
+    const syncReady = finished || (sn.durationSec > 0 && pos / sn.durationSec >= syncRatio);
     const fireTrackers = (
       tid: string,
       tep: number | undefined,
@@ -396,12 +422,24 @@ export function useResumeAutosave(params: ResumeAutosaveParams) {
         return;
       if (anilistAutoSyncRef.current && getAnilistSession() === anilistSession) {
         if (syncReady)
-          void syncAnimeProgress(aliases?.anilist ?? tid, tep, s.meta.name, cs, anilistCountRewatchesRef.current);
+          void syncAnimeProgress(
+            aliases?.anilist ?? tid,
+            tep,
+            s.meta.name,
+            cs,
+            anilistCountRewatchesRef.current,
+          );
         else void markAnimeWatching(aliases?.anilist ?? tid, s.meta.name);
       }
       if (malAutoSyncRef.current && getMalSession() === malSession) {
         if (syncReady)
-          void syncMalProgress(aliases?.mal ?? tid, tep, s.meta.name, cs, malCountRewatchesRef.current);
+          void syncMalProgress(
+            aliases?.mal ?? tid,
+            tep,
+            s.meta.name,
+            cs,
+            malCountRewatchesRef.current,
+          );
         else void markMalWatching(aliases?.mal ?? tid, s.meta.name);
       }
     };

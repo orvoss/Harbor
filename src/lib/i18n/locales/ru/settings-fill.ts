@@ -128,8 +128,6 @@ const settingsFill: Record<string, string> = {
     "Включите переключатель выше, и здесь появятся адреса пульта для телефона и пульта читалки манги.",
   "On a beta that's giving you trouble? Pick an earlier build below and run its installer over your current copy. Your library, settings, and downloads all stay put.":
     "Проблемы с бета-версией? Выберите более раннюю сборку ниже и запустите её установщик поверх текущей копии. Библиотека, настройки и загрузки останутся на месте.",
-  "While beta updates are on, Harbor offers the newest build again on its next check. Turn beta updates off above to stay on an earlier one.":
-    "Пока бета-обновления включены, при следующей проверке Harbor снова предложит новейшую сборку. Отключите бета-обновления выше, чтобы остаться на прежней.",
   "Picture shaders run on the bundled mpv engine in the Harbor desktop app. They have no effect in the browser.":
     "Шейдеры изображения работают на встроенном движке mpv в настольном приложении Harbor. В браузере не действуют.",
   "Download the desktop app to use shaders.":
@@ -187,8 +185,8 @@ const settingsFill: Record<string, string> = {
   "Harbor's built-in OpenSubtitles search, on by default. If you install an OpenSubtitles addon, this steps aside automatically so your results are never duplicated.":
     "Встроенный в Harbor поиск по OpenSubtitles, включён по умолчанию. Если установить дополнение OpenSubtitles, встроенный поиск автоматически уступит место, чтобы результаты не дублировались.",
   Wyzie: "Wyzie",
-  "A fast community subtitle index. Off by default; turn it on for extra coverage on newer or niche releases.":
-    "Быстрый индекс субтитров от сообщества. По умолчанию выключен; включите для лучшего покрытия новых и нишевых релизов.",
+  "Search the Wyzie community subtitle index. Requires an API key.":
+    "Ищите субтитры в сообществе Wyzie. Нужен ключ API.",
   "Subtitle addons": "Дополнения субтитров",
   SUBDL: "SUBDL",
   "A large multi-language subtitle database. Off until you add your free SUBDL API key.":

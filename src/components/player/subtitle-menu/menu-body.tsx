@@ -8,22 +8,30 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Flag } from "@/components/flag";
-import { hasImportedSubTitle, markImportedSub, useImportedSubs } from "@/lib/player/imported-subs";
+import type { TrackInfo } from "@/lib/player/bridge";
+import { markImportedSub, useImportedSubs } from "@/lib/player/imported-subs";
 import { setSecondarySub } from "@/lib/player/secondary-sub";
 import { canBeSecondarySub } from "@/lib/player/sub-format";
 import { useT } from "@/lib/i18n";
 import { externalMpvEnabled } from "@/lib/player/external-mpv";
 import { useSettings } from "@/lib/settings";
 import { HoverTooltip } from "@/components/hover-tooltip";
-import { filterTracksByPreferredLanguage, isGeneratedLangLabel } from "@/lib/subtitles/language";
+import { isGeneratedLangLabel, splitTracksByPreferredLanguage } from "@/lib/subtitles/language";
 import { SearchSection } from "./search-section";
 import { VariantRow } from "./variant-row";
 import { MenuHeader } from "./menu-header";
-import { pickBestMatch, rankByRelease } from "./best-match";
+import { isSyncedTrack, pickBestMatch, rankByRelease } from "./best-match";
 import { useSubtitleSearch } from "./subtitle-search-store";
-import { Count, EmptyState, ImportBanner, Tab, ToggleChip } from "./menu-body-parts";
+import {
+  Count,
+  EmptyState,
+  HiddenLanguagesNote,
+  ImportBanner,
+  Tab,
+  ToggleChip,
+} from "./menu-body-parts";
 import type { SubtitleMenuProps } from "./types";
 import { subtitleTrackLanguageLabel } from "@/lib/subtitles/track-label";
 import { groupByLang, isVeryNewRelease, variantTitle } from "./utils";
@@ -37,24 +45,53 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void }) {
     props;
   const preferredLanguages = props.preferredLanguages ?? [];
   const importedTitles = useImportedSubs();
+  // The metadata flag wins when present; the title set covers restored tracks that
+  // were imported before the engine recorded the flag.
+  const isImportedTrack = useCallback(
+    (track: TrackInfo) =>
+      track.imported != null ? track.imported : importedTitles.has(track.title ?? ""),
+    [importedTitles],
+  );
+  const search = useSubtitleSearch();
+  const streamHints = search?.hints ?? null;
   // Harbor can't see which subtitles the user's own mpv has, so this panel never lists them.
   const externalMpv = externalMpvEnabled(useSettings().settings);
-  const languageTracks = useMemo(() => {
-    const filtered = filterTracksByPreferredLanguage(tracks, preferredLanguages);
-
-    const keep = new Set(filtered);
-    for (const t of tracks) {
-      const isImported = hasImportedSubTitle(t.title) || importedTitles.has(t.title ?? "");
-      // A generated subtitle ("Make Hindi") has no real language code, so the preferred
-      // language filter would drop it the moment it stops being selected. Keep it visible
-      // so the translated track stays reachable once it has been added.
-      if (isImported || t.id === props.selectedId || t.secondary || isGeneratedLangLabel(t.lang)) {
-        keep.add(t);
-      }
+  // Lasts while the panel is open: the language setting itself is changed in Settings.
+  const [showOtherLanguages, setShowOtherLanguages] = useState(false);
+  const { shown: languageTracks, hidden: hiddenTracks } = useMemo(
+    () =>
+      splitTracksByPreferredLanguage(tracks, showOtherLanguages ? [] : preferredLanguages, (t) => {
+        // A generated subtitle ("Make Hindi") has no real language code, so the preferred
+        // language filter would drop it the moment it stops being selected. Keep it visible
+        // so the translated track stays reachable once it has been added.
+        return (
+          isImportedTrack(t) ||
+          t.id === props.selectedId ||
+          t.secondary === true ||
+          isGeneratedLangLabel(t.lang)
+        );
+      }),
+    [tracks, preferredLanguages, showOtherLanguages, props.selectedId, isImportedTrack],
+  );
+  const sortedLanguageTracks = useMemo(() => {
+    const grouped = groupByLang(languageTracks);
+    const ranks = new Map<string, number>();
+    for (const group of grouped) {
+      const eligible = group.variants.filter(
+        (track) => track.external === true && !isImportedTrack(track) && !isSyncedTrack(track),
+      );
+      rankByRelease(eligible, streamHints).forEach((match, index) =>
+        ranks.set(match.track.id, index),
+      );
+      const ordered = [...eligible].sort((a, b) => (ranks.get(a.id) ?? 0) - (ranks.get(b.id) ?? 0));
+      let index = 0;
+      group.variants = group.variants.map((track) =>
+        eligible.includes(track) ? ordered[index++] : track,
+      );
     }
-    return tracks.filter((t) => keep.has(t));
-  }, [tracks, preferredLanguages, importedTitles, props.selectedId]);
-  const groups = useMemo(() => groupByLang(languageTracks), [languageTracks]);
+    return grouped.flatMap((group) => group.variants);
+  }, [languageTracks, streamHints]);
+  const groups = useMemo(() => groupByLang(sortedLanguageTracks), [sortedLanguageTracks]);
   const [searchSettled, setSearchSettled] = useState(false);
   const [activeLang, setActiveLang] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
@@ -90,7 +127,7 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void }) {
     [groups, activeLang],
   );
   const visibleVariants = useMemo(() => {
-    const list = allLangs ? languageTracks : (activeGroup?.variants ?? []);
+    const list = allLangs ? sortedLanguageTracks : (activeGroup?.variants ?? []);
     return list.filter((t) => {
       if (sourceFilter === "embedded" && t.external) return false;
       if (sourceFilter === "external" && !t.external) return false;
@@ -98,7 +135,7 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void }) {
       if (forcedOnly && !t.forced) return false;
       return true;
     });
-  }, [allLangs, languageTracks, activeGroup, sourceFilter, hideHI, forcedOnly]);
+  }, [allLangs, sortedLanguageTracks, activeGroup, sourceFilter, hideHI, forcedOnly]);
 
   const totalEmbedded = languageTracks.filter((t) => !t.external).length;
   const totalExternal = languageTracks.filter((t) => t.external).length;
@@ -112,13 +149,11 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void }) {
   );
   const secondaryTrack = useMemo(() => tracks.find((t) => t.secondary) ?? null, [tracks]);
   const pickSecondary = props.onSelectSecondary ?? setSecondarySub;
-  const search = useSubtitleSearch();
   // Done searching, and not showing the "Added {count} more subtitles." line.
   const searchIdle = search?.status === "idle" && search.lastAdded == null;
   const generatedOptions = search?.generated ?? [];
 
-  const bestPool = allLangs ? languageTracks : (activeGroup?.variants ?? []);
-  const streamHints = search?.hints ?? null;
+  const bestPool = allLangs ? sortedLanguageTracks : (activeGroup?.variants ?? []);
   const rankedMatches = useMemo(
     () => rankByRelease(bestPool, streamHints),
     [bestPool, streamHints],
@@ -145,7 +180,7 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void }) {
       });
       if (typeof path !== "string") return;
       const name = path.split(/[\\/]/).pop() || tr("Local subtitle");
-      const ok = await props.onAddSubtitle(path, undefined, name);
+      const ok = await props.onAddSubtitle(path, undefined, name, { imported: true });
       if (ok === false) {
         setLocalError(tr("Couldn't load that subtitle file. Try another."));
         return;
@@ -399,7 +434,9 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void }) {
                   ? tr(
                       "Harbor sends its subtitles to your mpv. Pick one in mpv's own subtitle menu.",
                     )
-                  : tr("Only embedded subtitles are available right now.")}
+                  : totalEmbedded > 0
+                    ? tr("Only embedded subtitles are available right now.")
+                    : tr("No subtitles in your languages right now.")}
               </span>
               {searchIdle && (
                 <button
@@ -428,6 +465,8 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void }) {
             <div className="flex-1 overflow-y-auto">
               {justImported && <ImportBanner name={justImported} />}
               {languageTracks.length === 0 ? (
+                // Tracks the language setting hides are named by the note below instead.
+                hiddenTracks.length === 0 &&
                 !externalMpv && (
                   <EmptyState searchSettled={searchSettled} veryNewMovie={veryNewMovie} />
                 )
@@ -481,6 +520,15 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void }) {
                     </button>
                   )}
                 </div>
+              )}
+              {hiddenTracks.length > 0 && (
+                <HiddenLanguagesNote
+                  count={hiddenTracks.length}
+                  onShowAll={() => {
+                    setShowOtherLanguages(true);
+                    setActiveLang(ALL_LANGS);
+                  }}
+                />
               )}
             </div>
           )}

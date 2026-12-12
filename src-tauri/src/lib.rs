@@ -9,6 +9,8 @@ mod ytmusic;
 mod binary_lookup;
 mod cast_hls;
 mod cast_subs;
+mod cast_transcode;
+mod child_pipe;
 #[cfg(desktop)]
 mod context_review;
 mod crash_report;
@@ -21,6 +23,8 @@ mod fonts;
 mod gamepad;
 mod http_fetch;
 mod http_redirect;
+#[cfg(test)]
+mod ipc_bindings;
 mod local_lib;
 mod log_privacy;
 mod media_server;
@@ -94,7 +98,13 @@ mod dlna;
 #[cfg(desktop)]
 mod dvr;
 #[cfg(desktop)]
+mod audio_align;
+#[cfg(desktop)]
+mod external_audio;
+#[cfg(desktop)]
 mod external_player;
+#[cfg(desktop)]
+mod fs_scope;
 #[cfg(desktop)]
 mod fullscreen;
 #[cfg(all(desktop, feature = "games"))]
@@ -118,7 +128,16 @@ mod mpv_preload;
 #[cfg(target_os = "linux")]
 mod linux_gamescope;
 #[cfg(target_os = "linux")]
+mod linux_hdr;
+#[cfg(target_os = "linux")]
 mod mpv_render_linux;
+#[cfg(target_os = "linux")]
+mod linux_hdr_embed;
+
+#[cfg(target_os = "linux")]
+pub fn verify_linux_hdr_runtime() -> Result<String, String> {
+    linux_hdr_embed::verify_packaged_runtime()
+}
 #[cfg(target_os = "macos")]
 mod mpv_render_mac;
 #[cfg(desktop)]
@@ -220,6 +239,7 @@ pub(crate) fn shutdown_services(app: &tauri::AppHandle) {
     discord_rp::shutdown(app);
     #[cfg(desktop)]
     external_player::shutdown();
+    temp_prune::clear_session_playback_cache();
     shutdown_stage(0);
 }
 
@@ -1171,6 +1191,7 @@ pub fn run() {
                 eprintln!("[harbor::crash-report] initialization failed: {error}");
             }
             thumb_cache::allow_asset_access(app.handle());
+            fs_scope::allow_saved_settings(app.handle());
             proc_guard::init();
             if !cfg!(feature = "context-review") {
                 proc_guard::reap_orphans();
@@ -1897,6 +1918,13 @@ pub fn run() {
             subsync::analysis_control::subsync_cancel_session,
             subsync::cache_audio::subsync_prepare_cache_audio,
             subsync::embedded_reference::subsync_embedded_reference,
+            external_audio::external_audio_probe,
+            external_audio::external_audio_sync,
+            external_audio::external_audio_cancel,
+            external_audio::external_audio_discard,
+            external_audio::external_audio_attach,
+            external_audio::external_audio_remove,
+            external_audio::audio_track_export,
             subsync::scorer::subsync_score_transform,
             subsync::scorer::subsync_preflight_candidates,
             subsync::torrent_sync::torrent_sync_availability,
@@ -1920,7 +1948,13 @@ pub fn run() {
             web_server::web_serve_stop,
             web_server::web_serve_status,
             web_server::remote_ws_broadcast,
+            web_server::remote_ws_send,
+            web_server::remote_manga_publish_page,
+            web_server::remote_manga_release_pages,
             web_server::remote_ws_client_count,
+            web_server::remote_manga_server_state,
+            web_server::remote_ws_require_update,
+            web_server::web_remote_token,
             anime4k::anime4k_download,
             anime4k::anime4k_dir,
             asr_model::asr_ensure_model,
@@ -1936,13 +1970,19 @@ pub fn run() {
             svp::svp_apply,
             settings_store::settings_read,
             settings_store::settings_write,
+            fs_scope::fs_scope_allow,
             settings_store::secrets_read,
             settings_store::secrets_write,
+            settings_store::user_data_read,
+            settings_store::user_data_write,
             media_server::media_server_request,
             proc_mem::harbor_process_memory,
             diagnostics::diagnostics_collect,
             diagnostics::diagnostics_cleanup,
             trailer::fetch_trailer,
+            trailer::search_trailer_videos,
+            trailer::inspect_trailer_video,
+            trailer::probe_trailer_edition,
             trailer::resolve_youtube_stream,
             profile_audio::resolve_profile_audio,
             #[cfg(feature = "music")]
@@ -2130,6 +2170,10 @@ pub fn run() {
             #[cfg(feature = "music")]
             music::music_engine_state,
             #[cfg(feature = "music")]
+            music::trace::music_playback_diagnostics,
+            #[cfg(feature = "music")]
+            music::trace::music_playback_startup_timeout,
+            #[cfg(feature = "music")]
             music::music_home_rows,
             #[cfg(feature = "music")]
             music::music_browse_connector,
@@ -2178,6 +2222,7 @@ pub fn run() {
             temp_prune::temp_usage_bytes,
             temp_prune::temp_clear,
             temp_prune::cleanup_legacy_playback_cache,
+            temp_prune::clear_playback_disk_cache,
             download::download_start,
             download::download_cancel,
             download_files::download_file_info,
@@ -2194,13 +2239,22 @@ pub fn run() {
             cf_relay::cf_relay_status,
             mpv::mpv_probe,
             mpv::mpv_start,
+            mpv::mpv_keypress,
+            mpv::mpv_write_input_conf,
+            mpv::mpv_custom_file_exists,
+            mpv::mpv_read_custom_file,
+            mpv::mpv_write_custom_file,
             mpv::mpv_select_preloaded_tracks,
             external_player::external_player_start,
             external_player::external_player_command,
             external_player::external_player_stop,
             mpv::mpv_command,
+            mpv::mpv_console_command,
             mpv::mpv_set_property,
             mpv::mpv_get_property,
+            mpv::mpv_get_property_node,
+            mpv::mpv_get_properties_batch,
+            mpv::mpv_get_property_osd,
             mpv::mpv_get_seekable_ranges,
             mpv::mpv_get_property_list,
             mpv::mpv_vo_passes,
@@ -2281,6 +2335,7 @@ pub fn run() {
             thumbs::thumbs_spawn_eager,
             thumbs::thumbs_get,
             thumbs::thumbs_prefetch,
+            thumbs::thumbs_pin,
             thumbs::thumbs_stop,
             dvr::dvr_start,
             dvr::dvr_stop,
@@ -2324,6 +2379,10 @@ pub fn run() {
             cast::cast_seek,
             cast::cast_stop,
             cast::cast_status,
+            cast::cast_reload,
+            cast::cast_preview,
+            cast::cast_volume,
+            cast::cast_capabilities,
             cast_server::cast_server_status,
             cast_server::cast_server_restart,
             torrent_engine::torrent_engine_status,
@@ -2342,8 +2401,6 @@ pub fn run() {
             torrent_engine::torrent_engine_set_options,
             transcode::cast_ffmpeg_present,
             streams::streams_run_pipeline,
-            streams::streams_parse,
-            streams::streams_core_version,
             local_lib::harbor_scan_folder,
             tray::tray_set_prefs,
             tray::tray_set_custom_themes,

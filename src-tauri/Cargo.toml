@@ -99,7 +99,10 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = [
 ] }
 gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
 libc = "0.2"
+# Same version and features as the vendored librespot-core, so the tree keeps one sysinfo.
+sysinfo = { version = "0.36", default-features = false, features = ["system"] }
 socket2 = "0.5"
+if-addrs = "0.13"
 base64 = "0.22"
 sha2 = "0.10"
 sha1 = "0.10"
@@ -121,8 +124,8 @@ harbor-install-recovery = { path = "../harbor-install-recovery" }
 librqbit = { version = "=8.1.1", default-features = false, features = ["rust-tls"] }
 url = "2"
 realfft = "3"
-ort = { version = "=2.0.0-rc.10", optional = true }
-ndarray = { version = "0.16", optional = true }
+ort = { version = "=2.0.0-rc.15", optional = true }
+ndarray = { version = "0.17", optional = true }
 whisper-rs = { version = "0.14", optional = true }
 
 # Desktop-only crates. Cargo resolves `[target.'cfg(...)']` from the target spec
@@ -195,6 +198,7 @@ windows = { version = "0.62", features = [
   "Win32_System_SystemInformation",
   "Win32_System_LibraryLoader",
   "Win32_System_WinRT",
+  "UI_Notifications",
   "Win32_System_WinRT_Direct3D11",
   "Win32_System_WinRT_Graphics_Capture",
   "Win32_Graphics_Direct3D",
@@ -217,6 +221,7 @@ libpulse-binding = "2.30"
 
 
 [dev-dependencies]
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 sevenz-rust2 = { version = "=0.20.2", default-features = false, features = ["compress"] }
 crc32fast = "1"
 tauri = { version = "2.12.0", features = ["test"] }

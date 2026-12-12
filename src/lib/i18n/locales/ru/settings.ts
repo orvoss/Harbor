@@ -1462,8 +1462,6 @@ const settings: Record<string, string> = {
   "My library": "Моя библиотека",
   Anticipated: "Ожидаемое",
   "Custom calendar": "Свой календарь",
-  "Harbor checks harborcommunity.site for new versions and installs them in place. Nothing installs until you choose to, and a dismissed update never nags you again.":
-    "Harbor проверяет harborcommunity.site на наличие новых версий и устанавливает их на месте. Ничего не устанавливается без вашего согласия, а отклонённое обновление больше не напоминает о себе.",
   "Library, watch progress, and addon collection sync from this account.":
     "Библиотека, прогресс просмотра и набор Дополнений синхронизируются с этим аккаунтом.",
   "Export your entire Harbor setup to a single file, then restore it on a new computer or keep it as a backup. Everything is included except your Stremio sign-in.":
@@ -1592,6 +1590,7 @@ const settings: Record<string, string> = {
   "HDR display mode": "Режим отображения HDR",
   "Keeps Harbor embedded but lifts the HDR video onto its own opaque plane with the controls floating above, so Windows shows true HDR without the brightness slider dimming it. Needs HDR-to-SDR tonemapping off.":
     "Оставляет Harbor встроенным, но выносит HDR-видео на отдельный непрозрачный слой, а элементы управления остаются поверх, поэтому Windows показывает настоящий HDR без приглушения ползунком яркости. Требуется отключить тонмаппинг HDR в SDR.",
+  "Legacy compatibility option": "Устаревшая опция совместимости",
   "Line-free video mode": "Режим видео без полосы",
   "Forces a compatibility present mode that removes a thin bright line some monitors show at the screen edge. Side effects: 4K playback can drop to a slideshow and HDR content looks dimmer (this mode bypasses the HDR display path). Leave OFF unless you see that line. Restart playback to apply.":
     "Включает совместимый режим вывода кадров, убирающий тонкую светлую полосу, которую некоторые мониторы показывают у края экрана. Побочные эффекты: воспроизведение 4K может превратиться в слайд-шоу, а HDR выглядит тусклее (режим обходит путь вывода HDR). Оставьте ВЫКЛ, если полосы нет. Перезапустите воспроизведение для применения.",
@@ -1822,8 +1821,6 @@ const settings: Record<string, string> = {
     "Обратите внимание: если Stremio тоже установлен, Windows может спросить, каким приложением открыть ссылку stremio:// в первый раз. Выберите Harbor, чтобы выбор запомнился.",
   "stremio:// links now open in the Stremio app. Harbor will only install when you trigger it from inside Harbor.":
     "Ссылки stremio:// теперь открываются в приложении Stremio. Harbor устанавливает только то, что запущено изнутри Harbor.",
-  "Checking harborcommunity.site for a newer build.":
-    "Проверка harborcommunity.site на наличие новой сборки.",
   "Downloading {pct}%": "Загрузка {pct}%",
   "Downloaded. Ready to install and restart.": "Загружено. Готово к установке и перезапуску.",
   "Installing. Harbor will restart.": "Установка. Harbor перезапустится.",

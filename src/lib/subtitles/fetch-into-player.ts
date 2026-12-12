@@ -75,7 +75,7 @@ export type SubFetchParams = {
   getAudioMap?: () => string | undefined;
   deep?: boolean;
   autoSelect?: boolean;
-  shouldAutoSelect?: () => boolean;
+  shouldAutoSelect?: (language?: string) => boolean;
   providers?: {
     opensubtitles?: boolean;
     wyzie?: boolean;
@@ -317,6 +317,7 @@ export async function fetchSubtitlesIntoPlayer(
     });
   };
 
+  const wyzie = p.providers?.wyzie ?? enabled.wyzie === true;
   const searchedResults = await (dependencies.search ?? searchSubtitles)(
     {
       imdbId: p.searchImdbId ?? undefined,
@@ -334,10 +335,11 @@ export async function fetchSubtitlesIntoPlayer(
     {
       timeoutMs: deep ? DEEP_TIMEOUT_MS : SUBTITLE_PROVIDER_TIMEOUT_MS,
       providers: {
-        wyzie: p.providers?.wyzie ?? enabled.wyzie === true,
+        wyzie,
         addons: p.providers?.addons ?? enabled.addons !== false,
         opensubtitles: p.providers?.opensubtitles ?? enabled.opensubtitles !== false,
       },
+      wyzieApiKey: wyzie ? p.settings.wyzieApiKey || null : null,
       addons: p.addons,
       preferredLangs: p.langs,
       streamHints: hints,
@@ -427,7 +429,7 @@ export async function fetchSubtitlesIntoPlayer(
       if (!p.isActive()) break;
       const autoSelectionEligible = preparedCandidateAutoSelectionEligible(item, {
         autoSelect: p.autoSelect !== false && selected == null,
-        selectionLeaseValid: p.shouldAutoSelect?.() ?? true,
+        selectionLeaseValid: p.shouldAutoSelect?.(item.candidate.lang) ?? true,
       });
       const shouldSelect = selected == null && preferred != null && autoSelectionEligible;
       registerPreparedSubtitle(item.prepared);

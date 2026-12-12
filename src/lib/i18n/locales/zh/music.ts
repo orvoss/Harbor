@@ -15,6 +15,11 @@ import musicPlaylists from "./music-playlists";
 import musicPossible from "./music-possible";
 import musicLegal from "./music-legal";
 const music: Record<string, string> = {
+  "music.connections.diagnosticsHelp": "复制当前播放信息和近期诊断事件，以便排查问题。",
+  "music.recovery.copyDiagnostics": "复制播放诊断信息",
+  "music.recovery.diagnosticsCopied": "已复制播放诊断信息。",
+  "music.recovery.diagnosticsFailed": "无法复制诊断信息。如果下方出现报告，请手动复制。",
+  "music.recovery.diagnosticsCollecting": "正在收集播放诊断信息...",
   "music.xxl.newer": "较新一届",
   "music.xxl.older": "较早一届",
   ...musicMiku,
@@ -286,6 +291,7 @@ const music: Record<string, string> = {
   "music.tab.forYou": "为你推荐",
   "music.tab.explore": "探索",
   "music.tab.library": "音乐库",
+  "music.tab.sources": "来源",
   "music.search.scopeAll": "所有来源",
   "music.hero.startCta": "管理来源",
   "music.footer.sourceCount": "已连接 {connected}/{total}",
@@ -473,6 +479,7 @@ const music: Record<string, string> = {
   "Lyrics earlier": "歌词提前",
   "Lyrics later": "歌词延后",
   "Finding lyrics": "正在查找歌词",
+  "Unsynced lyrics": "未同步歌词",
   "No lyrics for this track": "此曲目暂无歌词",
   Karaoke: "卡拉OK",
   Fullscreen: "全屏",

@@ -1,6 +1,10 @@
+import readerTools from "./ru/reader-tools";
 import seekSteps from "./ru/seek-steps";
+import episodeHeatmap from "./ru/episode-heatmap";
 import reviews from "./ru/reviews";
 import playOrders from "./ru/play-orders";
+import pickerModern from "./ru/picker-modern";
+import hdrAuto from "./ru/hdr-auto";
 import gameRomLibrary from "./ru/game-rom-library";
 import gameNotes from "./ru/game-notes";
 import gameLibraryRefinements from "./ru/game-library-refinements";
@@ -69,6 +73,7 @@ import gameCompanion from "./ru/game-companion";
 import gameWow from "./ru/game-wow";
 import gameSearch from "./ru/game-search";
 import mediaStart from "./ru/media-start";
+import christmas from "./ru/christmas";
 import spooktober from "./ru/spooktober";
 import listenTogether from "./ru/listen-together";
 import music from "./ru/music";
@@ -85,7 +90,6 @@ import gap from "./ru/gap";
 import experimentalUpdates from "./ru/experimental-updates";
 import coverage from "./ru/coverage";
 import subtitles from "./ru/subtitles";
-import uiFallback from "./ui-fallback";
 import chrome from "./ru/chrome";
 import common from "./ru/common";
 import catalog from "./ru/catalog";
@@ -128,6 +132,7 @@ import plugins from "./ru/plugins";
 import brands from "./ru/brands";
 import bpSports from "./ru/bp-sports";
 import queueBasket from "./ru/queue-basket";
+import smartPicture from "./ru/smart-picture";
 import liveWeb from "./ru/live-web";
 
 import nytTv from "./ru/nyt-tv";
@@ -141,6 +146,7 @@ const ru: Record<string, string> = {
   "Age ratings and content notes when playback starts.":
     "Возрастной рейтинг и предупреждения о содержании в начале просмотра.",
   ...gameCommunity,
+  ...episodeHeatmap,
   ...torrentDialog,
   "nav.games": "Игры",
   "games.explore": "Обзор",
@@ -302,12 +308,14 @@ const ru: Record<string, string> = {
   "games.cache.price": "Откройте Steam, чтобы узнать текущую цену.",
   ...mediaStart,
   ...spooktober,
+  ...christmas,
   ...videoCast,
+  ...castStudio,
+  ...externalAudio,
   ...music,
   ...contextActionsFallback,
 
   ...ebookSources,
-  ...uiFallback,
   ...coverage,
   ...subtitles,
   ...gap,
@@ -428,8 +436,11 @@ const ru: Record<string, string> = {
   ...gameRomLibrary,
   ...gameNotes,
   ...playOrders,
+  ...pickerModern,
+  ...hdrAuto,
   ...reviews,
   ...queueBasket,
+  ...smartPicture,
   ...liveWeb,
   ...seekSteps,
   "Refract sync": "Синхронизация с Refract",
@@ -488,7 +499,10 @@ const ru: Record<string, string> = {
   "Refract could not confirm the watchlist change. Try again.":
     "Refract не удалось подтвердить изменение списка просмотра. Повторите попытку.",
   "Refract HTTP {status}": "Refract HTTP {status}",
+  ...readerTools,
 };
 
 export default ru;
 import videoCast from "./ru/video-cast";
+import castStudio from "./ru/cast-studio";
+import externalAudio from "./ru/external-audio";

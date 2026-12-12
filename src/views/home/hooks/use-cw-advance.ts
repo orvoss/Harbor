@@ -6,13 +6,14 @@ import type { PlayEpisode } from "@/lib/view";
 import { getEpisodeProgress } from "@/lib/episode-progress";
 import {
   loadSimklProgress,
+  peekSimklWatchedMap,
   simklWatchedForId,
   statusForId,
   type SimklProgress,
   type WatchlistStatus,
 } from "@/lib/simkl/list-status";
 import { getSession as getSimklSession, subscribeSession } from "@/lib/simkl/session";
-import { manualWatchedState } from "@/lib/manual-watched";
+import { manualWatchedState, manualWatchedStateForIndependentHistory } from "@/lib/manual-watched";
 import {
   isAnimeCwItem,
   isCwMember,
@@ -66,6 +67,7 @@ import { sortCwFinal } from "@/lib/cw-order";
 import {
   cwDisplayInputFingerprint,
   cwDisplayOwnerKey,
+  cwEpisodeListScope,
   restoreCwDisplaySnapshot,
   saveCwDisplaySnapshot,
 } from "@/lib/cw-display-snapshot";
@@ -86,12 +88,15 @@ import {
 } from "@/lib/cw-instrumentation";
 import { cwNextDisplayCoords } from "@/lib/cw-next-display";
 import { seasonIndex } from "@/lib/season-index";
+import { watchedThreshold, watchedThresholdForId } from "@/lib/watched-threshold";
 
-const FINISHED_RATIO = 0.9;
+const FINISHED_PCT = 90;
 const ANIME_ID = /^(kitsu|mal|anilist|anidb):/;
 // The trace's 10 s window is diagnostic only. The worker needs its own deadline
 // so one hanging request cannot hold the single-flight slot forever.
 const WORKER_TIMEOUT_MS = 30_000;
+// A failed next-episode lookup keeps the card hidden, so it is retried without waiting for the next provider sync, once per interval.
+const FAILURE_RETRY_MS = 30_000;
 // Independent episode-list requests overlap up to this many, so a pass does not
 // wait a full provider round trip per card. Kitsu keeps its own queue limit.
 const LIST_CONCURRENCY = 3;
@@ -167,41 +172,29 @@ const EMPTY_ANILIST_WATCHED: Map<string, Set<string>> = new Map();
 const EMPTY_SIMKL_STATUS: Map<string, WatchlistStatus> = new Map();
 const EMPTY_LIBRARY: LibraryItem[] = [];
 
-function isFinishedSeries(i: LibraryItem): boolean {
+function isFinishedSeries(
+  i: LibraryItem,
+  finishRatio = watchedThresholdForId(i._id, isAnimeCwItem(i), FINISHED_PCT) / 100,
+): boolean {
   if (i.type !== "series" || !i.state) return false;
   const dur = i.state.duration ?? 0;
   const off = i.state.timeOffset ?? 0;
-  if ((i.state.flaggedWatched ?? 0) > 0) return dur <= 0 || off / dur >= FINISHED_RATIO;
-  return dur > 0 && off / dur >= FINISHED_RATIO;
+  if ((i.state.flaggedWatched ?? 0) > 0) return dur <= 0 || off / dur >= finishRatio;
+  return dur > 0 && off / dur >= finishRatio;
 }
 
 function currentEpisode(i: LibraryItem): { season: number; episode: number } | null {
   return resolvedEpisodeCoords(i);
 }
 
-/** A locally completed checkpoint is input for advancement, not a resume card.
- * Keep synthetic external-provider checkpoints visible on lookup failure: their
- * zero-duration "watched" marker is not a local playback completion proof.
- * A verified next episode resets watched state; airing timers stay visible.
- *
- * `unresolved` carries cards whose next-episode lookup failed in the current
- * pass. Their finished card is the last good state and must stay readable until
- * a later pass resolves or verifies removal. */
+/** A completed checkpoint from any source is hidden while its successor resolves; a failed lookup never makes it playable again. */
 function isPlayableCwDisplay(
   i: LibraryItem,
-  advancementEnabled: boolean,
-  unresolved?: ReadonlySet<string>,
+  finishRatio = watchedThresholdForId(i._id, isAnimeCwItem(i), FINISHED_PCT) / 100,
 ): boolean {
   if (!isCwDisplayReady(i)) return false;
-  if (i.caughtUp || unresolved?.has(i._id)) return true;
-  if (
-    !advancementEnabled ||
-    i.type !== "series" ||
-    i.external ||
-    i.waitingForAir ||
-    !isFinishedSeries(i)
-  )
-    return true;
+  if (i.caughtUp) return true;
+  if (i.type !== "series" || i.waitingForAir || !isFinishedSeries(i, finishRatio)) return true;
   const cur = currentEpisode(i);
   return cur != null && manualWatchedState(i._id, cur.season, cur.episode) === false;
 }
@@ -341,12 +334,13 @@ export function shouldDropFinished(
   effCur: { season: number; episode: number },
   nextEp: PlayEpisode | null | undefined,
   hideCaughtUp = false,
+  finishRatio: number,
 ): boolean {
   if (!fetchOk || list.length === 0) return false;
   const finaleEp = list[list.length - 1];
   const dur = state?.duration ?? 0;
   const off = state?.timeOffset ?? 0;
-  const midEpisode = off > 0 && (dur <= 0 || off / dur < FINISHED_RATIO);
+  const midEpisode = off > 0 && (dur <= 0 || off / dur < finishRatio);
   const freshMidResume =
     animeMode === "only" && midEpisode && finaleEp != null && effCur.episode < finaleEp.episode;
   if (freshMidResume || midEpisode) return false;
@@ -396,6 +390,34 @@ function nextEpAired(
   return idx >= 0 && idx <= boundary;
 }
 
+function simklConfirmsWatched(
+  i: LibraryItem,
+  cur: { season: number; episode: number },
+  simklSet: ReadonlySet<string> | undefined,
+  season: number,
+  episode: number,
+): boolean {
+  return (
+    simklSet?.has(`${season}:${episode}`) === true ||
+    // The Simkl playback cache also carries completed checkpoints, which are independent evidence before the watched map loads.
+    (i.external === "simkl" &&
+      season === cur.season &&
+      episode === cur.episode &&
+      isFinishedSeries(i))
+  );
+}
+
+function cwManualWatchedState(
+  i: LibraryItem,
+  season: number,
+  episode: number,
+  simklDone: boolean,
+  altIds = i.altIds,
+): boolean | undefined {
+  const read = simklDone ? manualWatchedStateForIndependentHistory : manualWatchedState;
+  return read(i._id, season, episode, altIds);
+}
+
 function watchedPredicate(
   i: LibraryItem,
   cur: { season: number; episode: number },
@@ -404,8 +426,9 @@ function watchedPredicate(
   anilistWatched: Map<string, Set<string>>,
   simklStatus: Map<string, WatchlistStatus>,
   privateOnly = false,
+  watchedThresholdRatio = watchedThresholdForId(i._id, isAnimeCwItem(i), FINISHED_PCT) / 100,
 ) {
-  const finished = isFinishedSeries(i);
+  const finished = isFinishedSeries(i, watchedThresholdRatio);
   if (privateOnly) {
     return (season: number, episode: number) =>
       season === cur.season && episode === cur.episode && finished;
@@ -416,14 +439,21 @@ function watchedPredicate(
       ? i.state.video_id.split(":")[0]
       : null;
   const cleanId = i._id.replace(/^(series|movie|tmdb):/, "");
-  const altIds = [traktImdb, cleanId, `tmdb:${cleanId}`, `series:${cleanId}`].filter(
-    (x): x is string => !!x && x !== i._id,
-  );
+  const altIds = [
+    ...(i.altIds ?? []),
+    traktImdb,
+    cleanId,
+    `tmdb:${cleanId}`,
+    `series:${cleanId}`,
+  ].filter((x): x is string => !!x && x !== i._id);
   const simklSet = simklWatchedForId(simklWatched, i._id);
   const aniSet = anilistWatched.get(i._id);
   const simklCompleted = statusForId(simklStatus, i._id) === "completed";
   return (season: number, episode: number): boolean => {
-    if (manualWatchedState(i._id, season, episode, altIds) === false) return false;
+    const simklDone = simklConfirmsWatched(i, cur, simklSet, season, episode);
+    const manual = cwManualWatchedState(i, season, episode, simklDone, altIds);
+    if (manual === false) return false;
+    if (simklDone || manual === true) return true;
     const prog = getEpisodeProgress(
       i._id,
       season,
@@ -433,9 +463,8 @@ function watchedPredicate(
       traktWatched,
       undefined,
       aniSet,
-      simklSet,
     );
-    if (prog.watched || manualWatchedState(i._id, season, episode, altIds) === true) return true;
+    if (prog.watched) return true;
     if (season === cur.season && episode === cur.episode) return finished;
     if (simklCompleted && (season < cur.season || (season === cur.season && episode < cur.episode)))
       return true;
@@ -592,11 +621,15 @@ export function useCwAdvance(
 ): LibraryItem[] {
   const dismissVersion = useCwDismissVersion();
   const { settings } = useSettings();
+  const watchedThresholdFor = (item: LibraryItem) =>
+    watchedThreshold(settings, isAnimeCwItem(item), FINISHED_PCT) / 100;
   const hideCaughtUp = settings.cwHideCaughtUp;
   // Resurface decisions are keyed by these settings; a change must not reuse a
   // timer, caught-up or negative decision computed under the previous values.
   const resurfaceCacheKey = [
     hideCaughtUp,
+    settings.animeWatchedThreshold,
+    settings.nonAnimeWatchedThreshold,
     settings.animeCwEnd,
     settings.addonOnlyMetadata,
     JSON.stringify(settings.metadataSources?.episodes ?? null),
@@ -670,19 +703,21 @@ export function useCwAdvance(
     episodeHiding,
     hideCaughtUp,
     animeCwEnd,
+    settings.animeWatchedThreshold,
+    settings.nonAnimeWatchedThreshold,
   ]);
   // Episode metadata has a different lifetime from CW display decisions:
   // tracker refresh sessions, hide-mode settings and watched progress must
   // not cause another episode-list download for the same source account.
-  const episodeListScope = cwDisplayOwnerKey([
+  const episodeListScope = cwEpisodeListScope({
     privacyOwner,
     profileId,
     stremioSourceId,
     stremioAuthKey,
     nuvioSlot,
     nuvioAccountId,
-    settings.accountProvider,
-  ]);
+    accountProvider: settings.accountProvider,
+  });
   const [liveDisplayScope, setLiveDisplayScope] = useState<string | null>(null);
   const [verifiedInputs, setVerifiedInputs] = useState<{
     scope: string;
@@ -715,7 +750,6 @@ export function useCwAdvance(
   }, [hasLiveDisplay, advanced, restoredDisplay.advanced, verifiedInputs, items, displayScope]);
   const displayRemoved = hasLiveDisplay ? removed : restoredDisplay.removed;
   const displayExtra = hasLiveDisplay ? extra : restoredDisplay.extra;
-  const unresolvedDisplayIds = displayFailures;
   const listCacheRef = useRef<Map<string, PlayEpisode[]>>(new Map());
   const listExpiryRef = useRef(new Map<string, number>());
   const listTokenRef = useRef<string | null>(null);
@@ -739,7 +773,15 @@ export function useCwAdvance(
   }, [displayFailures]);
 
   const [airTick, setAirTick] = useState(0);
+  const [retryTick, setRetryTick] = useState(0);
   const airTimerRef = useRef<number | null>(null);
+
+  // A failed lookup leaves its finished card hidden; retry on a bounded cadence so an outage cannot strand the show.
+  useEffect(() => {
+    if (!enabled || displayFailures.size === 0) return;
+    const timer = window.setTimeout(() => setRetryTick((n) => n + 1), FAILURE_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [displayFailures, enabled]);
   const owner: AdvanceOwner = {
     enabled,
     privacyOwner,
@@ -928,6 +970,8 @@ export function useCwAdvance(
       if (active.closed) return;
       controller.abort();
       finishAdvance(active, "timeout");
+      // A timeout is a failed pass too; re-arm the bounded retry even without a per-card failure set.
+      setRetryTick((n) => n + 1);
     }, WORKER_TIMEOUT_MS);
     // Node's timer object would otherwise keep tests and tooling alive.
     (active.timer as unknown as { unref?: () => void }).unref?.();
@@ -1106,9 +1150,10 @@ export function useCwAdvance(
           cwStaleComplete(passId);
           return stale;
         });
-      // Parent maps may still belong to the outgoing account during a profile
-      // switch. Only the snapshot tied to this session can drive advancement.
-      const effectiveSimklWatched = simkl?.watched ?? EMPTY_SIMKL_WATCHED;
+      // Only this session's snapshot drives advancement; the persisted Simkl map is a safe first-paint fallback while the remote request is slow.
+      const effectiveSimklWatched =
+        simkl?.watched ??
+        (!privacyOwner && simklEnabled ? peekSimklWatchedMap() : EMPTY_SIMKL_WATCHED);
       const effectiveSimklStatus = simkl?.statuses ?? EMPTY_SIMKL_STATUS;
       const remoteCompletionAt = (i: LibraryItem): number | null => {
         const cur = currentEpisode(i);
@@ -1140,6 +1185,8 @@ export function useCwAdvance(
             effectiveSimklWatched,
             anilistWatched,
             effectiveSimklStatus,
+            false,
+            watchedThresholdFor(i),
           )(cur.season, cur.episode)
         );
       };
@@ -1156,20 +1203,11 @@ export function useCwAdvance(
         return at != null ? { lastWatched: new Date(at).toISOString() } : {};
       };
       const candidates = items.filter((i) => {
-        if (i.external === "nuvio" && i.upNext === true) {
-          // A Nuvio Next-Up card is ALREADY pointing to the unwatched episode to watch next.
-          // It is not a finished episode session to advance past or drop.
-          // If animeCwEnd === "timer", include it so its air date can be evaluated for the countdown timer!
-          if ((i as Record<string, unknown>).keptForTimer === true) return true;
-          const cur = currentEpisode(i);
-          if (cur && manualWatchedState(i._id, cur.season, cur.episode) === true) return true;
-          if (animeCwEnd === "timer") return true;
-          return false;
-        }
+        // Verified Nuvio next-up cards are still candidates: Trakt or Simkl can mark the target watched while Nuvio lags; the card then advances.
         const cur = currentEpisode(i);
         if (!cur) return false;
         return (
-          isFinishedSeries(i) ||
+          isFinishedSeries(i, watchedThresholdFor(i)) ||
           completedRemotely(i) ||
           (i.upNext === true && (i.state?.timeOffset ?? 0) === 0) ||
           (i.state?.flaggedWatched ?? 0) > 0 ||
@@ -1201,6 +1239,7 @@ export function useCwAdvance(
         tmdbKey,
         privacyOwner,
         airTick,
+        retryTick,
         simkl,
         cwEpisodeListCacheToken(),
       ];
@@ -1324,12 +1363,22 @@ export function useCwAdvance(
           finishCandidate();
         };
         const dropFinished = () => {
-          if (i.external !== "nuvio") remove.add(i._id);
+          // A verified end hides the presentation for every source; the remove set is display-only and watched history stays.
+          remove.add(i._id);
           finishCandidate();
         };
         // An explicit manual-unwatched checkpoint must survive every
         // advancement branch, including season overflow and caught-up handling.
-        if (manualWatchedState(i._id, cur.season, cur.episode) === false) {
+        const simklDone =
+          !privacyOwner &&
+          simklConfirmsWatched(
+            i,
+            cur,
+            simklWatchedForId(effectiveSimklWatched, i._id),
+            cur.season,
+            cur.episode,
+          );
+        if (cwManualWatchedState(i, cur.season, cur.episode, simklDone) === false) {
           next.set(i._id, base);
           finishCandidate();
           continue;
@@ -1369,7 +1418,7 @@ export function useCwAdvance(
                 nextSeasonEps.length === 0 &&
                 list.some((e) => isUnannouncedSeason(e, isAnime, effCur.season));
               if (unannouncedNext) {
-                if (i.external !== "nuvio") remove.add(i._id);
+                remove.add(i._id);
                 finishCandidate();
                 continue;
               }
@@ -1382,8 +1431,18 @@ export function useCwAdvance(
                   anilistWatched,
                   effectiveSimklStatus,
                   !!privacyOwner,
+                  watchedThresholdFor(i),
                 );
-                const nextUnwatched = nextSeasonEps.find((e) => !checkWatched(e.season, e.episode));
+                const nextUnwatched = nextSeasonEps.find(
+                  (e) =>
+                    !checkWatched(e.season, e.episode) &&
+                    !(
+                      scoped &&
+                      providerAliasCoords(list, e.season, e.episode).some((a) =>
+                        checkWatched(a.season, a.episode),
+                      )
+                    ),
+                );
                 if (nextUnwatched) {
                   if (nextEpAired(list, nextUnwatched, isAnime, effCur.season)) {
                     next.set(i._id, {
@@ -1442,6 +1501,7 @@ export function useCwAdvance(
                     anilistWatched,
                     effectiveSimklStatus,
                     !!privacyOwner,
+                    watchedThresholdFor(i),
                   );
                   try {
                     followUp = await animeEntryFollowUp(
@@ -1460,6 +1520,7 @@ export function useCwAdvance(
                     // series is over, so keep the card and let a later pass retry.
                     if (!ctx.isCurrent()) return;
                     cwAdvanceOutcome(i._id, "failure", passId);
+                    failedIds.add(i._id);
                     continue;
                   }
                   if (!ctx.isCurrent()) return;
@@ -1562,6 +1623,7 @@ export function useCwAdvance(
               anilistWatched,
               effectiveSimklStatus,
               !!privacyOwner,
+              watchedThresholdFor(i),
             );
             if (!checkWatched(effCur.season, effCur.episode)) {
               finishCandidate();
@@ -1578,10 +1640,33 @@ export function useCwAdvance(
           anilistWatched,
           effectiveSimklStatus,
           !!privacyOwner,
+          watchedThresholdFor(i),
         );
         const aliasCur = scoped ? providerAliasCoords(list, effCur.season, effCur.episode) : [];
+        const watchedWithAliases = (season: number, episode: number): boolean =>
+          checkWatched(season, episode) ||
+          (scoped &&
+            providerAliasCoords(list, season, episode).some((a) =>
+              checkWatched(a.season, a.episode),
+            ));
         const manualUnwatched = manualWatchedState(i._id, effCur.season, effCur.episode) === false;
         const waiting = (i as Record<string, unknown>).waitingForAir === true;
+        const keptForTimer = (i as Record<string, unknown>).keptForTimer === true;
+        // A countdown to the unaired successor is no proof it was watched; once it airs publish it, while a kept-for-timer card advances normally.
+        const awaitingAiredSuccessor =
+          waiting &&
+          !keptForTimer &&
+          curEpInList != null &&
+          nextEpAired(list, curEpInList, isAnime, effCur.season);
+        if (
+          awaitingAiredSuccessor &&
+          !manualUnwatched &&
+          !watchedWithAliases(effCur.season, effCur.episode)
+        ) {
+          next.set(i._id, base);
+          finishCandidate();
+          continue;
+        }
         const watchedCur =
           checkWatched(effCur.season, effCur.episode) ||
           aliasCur.some((a) => checkWatched(a.season, a.episode)) ||
@@ -1625,7 +1710,14 @@ export function useCwAdvance(
                 nextSkip,
               );
         }
-        if (immediateNext && nextEp && nextEp.season > immediateNext.season) {
+        if (
+          immediateNext &&
+          nextEp &&
+          // Prefer the provider's immediate next only when it precedes the resolved target and is unwatched (not a watched finale at a season end).
+          orderKey(immediateNext.season, immediateNext.episode) <
+            orderKey(nextEp.season, nextEp.episode) &&
+          !watchedWithAliases(immediateNext.season, immediateNext.episode)
+        ) {
           nextEp = immediateNext;
         }
         // A sequel season can be missing from the provider list entirely, even
@@ -1668,11 +1760,7 @@ export function useCwAdvance(
         }
         // A future season with no air date is a placeholder, not the next
         // episode. Drop it even in timer mode instead of keeping a phantom card.
-        if (
-          nextEp &&
-          isUnannouncedSeason(nextEp, isAnime, effCur.season) &&
-          i.external !== "nuvio"
-        ) {
+        if (nextEp && isUnannouncedSeason(nextEp, isAnime, effCur.season)) {
           remove.add(i._id);
           finishCandidate();
           continue;
@@ -1758,8 +1846,7 @@ export function useCwAdvance(
           setCaughtUp();
           continue;
         } else if (
-          i.external !== "nuvio" &&
-          (shouldDropFinished(
+          shouldDropFinished(
             list,
             fetchOk,
             completedRemotely(i) ? undefined : i.state,
@@ -1767,9 +1854,9 @@ export function useCwAdvance(
             effCur,
             nextEp,
             hideCaughtUp,
+            watchedThresholdFor(i),
           ) ||
-            (animeCwEnd === "hide" &&
-              (!nextEp || !nextEpAired(list, nextEp, isAnime, effCur.season))))
+          (animeCwEnd === "hide" && (!nextEp || !nextEpAired(list, nextEp, isAnime, effCur.season)))
         ) {
           remove.add(i._id);
         }
@@ -1826,6 +1913,7 @@ export function useCwAdvance(
           anilistWatched,
           effectiveSimklStatus,
           !!privacyOwner,
+          watchedThresholdFor(item),
         );
       cwResurfaceStart(passId);
       const resurfacePromise = resurfaceCandidates(
@@ -1965,7 +2053,7 @@ export function useCwAdvance(
           failedIds.size > 0 || displayFailuresRef.current.size > 0
             ? !sameSet(displayFailuresRef.current, failedIds)
             : false;
-        if (failuresChanged) {
+        if (failuresChanged || failedIds.size > 0) {
           displayFailuresRef.current = failedIds;
           setDisplayFailures(failedIds);
         }
@@ -2001,6 +2089,7 @@ export function useCwAdvance(
     animeCwEnd,
     progressPool,
     airTick,
+    retryTick,
     privacyOwner,
     profileId,
     stremioSourceId,
@@ -2013,6 +2102,8 @@ export function useCwAdvance(
     simkl,
     settings.cwSources,
     settings.accountProvider,
+    settings.animeWatchedThreshold,
+    settings.nonAnimeWatchedThreshold,
   ]);
 
   useEffect(() => {
@@ -2043,7 +2134,7 @@ export function useCwAdvance(
           .map((i) => (i.removed && i.temp ? i : (restoredDisplay.advanced.get(i._id) ?? i)))
           .filter(
             (i) =>
-              isPlayableCwDisplay(i, enabled) &&
+              isPlayableCwDisplay(i, watchedThresholdFor(i)) &&
               !isCwDismissed(i) &&
               (animeMode !== "exclude" || !isAnimeCwItem(i)),
           ),
@@ -2058,7 +2149,7 @@ export function useCwAdvance(
     // `items`, but cannot flash as resumable cards before next-up verification.
     .filter(
       (i) =>
-        isPlayableCwDisplay(i, enabled, unresolvedDisplayIds) &&
+        isPlayableCwDisplay(i, watchedThresholdFor(i)) &&
         !displayRemoved.has(i._id) &&
         !isCwDismissed(i) &&
         (animeMode !== "exclude" || !isAnimeCwItem(i)),

@@ -9,6 +9,8 @@ import { getUiLanguage } from "@/lib/i18n/store";
 import { ensureUiLocale } from "@/lib/i18n/load-locale";
 import { applyOsDataset } from "@/lib/platform";
 import { loadSecrets } from "@/lib/secret-store";
+import { loadDurableStore } from "@/lib/durable-store";
+import { restoreStremioSessions } from "@/lib/stremio-session";
 import { getInstallFeatures, loadInstallFeatures } from "@/lib/features/install";
 import { initSubtitleCache } from "@/lib/subtitles/subtitle-cache";
 import { CaptionsApp } from "@/views/captions-app";
@@ -17,7 +19,7 @@ import { HdrOverlayApp } from "@/views/hdr-overlay-app";
 import { hdrOverlayEmitAction } from "@/lib/hdr-overlay";
 import { PipApp } from "@/views/pip";
 import { VideoPipApp } from "@/views/video-pip";
-import "@/lib/awards-history-eager";
+import { bundledAwardsReady } from "@/lib/awards-history-eager";
 import "@/lib/cw-derived-caches";
 import "@/index.css";
 import "flag-icons/css/flag-icons.min.css";
@@ -318,6 +320,17 @@ async function mount() {
     ensureUiLocale(getUiLanguage()).then(() => startupMarkOnce("boot.locale-done")),
     2_000,
   );
+  // Readers look the award table up synchronously, so the root waits for it like the reads above.
+  // Durable keys are restored into localStorage before any reader runs; a slow or failed read keeps today's data.
+  const durablePromise =
+    !isAuxWindow && !isRemote
+      ? withBootWatchdog("user-data", loadDurableStore(), 3_000)
+      : undefined;
+  const awardsPromise = withBootWatchdog(
+    "awards",
+    bundledAwardsReady.then(() => startupMarkOnce("boot.awards-done")),
+    8_000,
+  );
   const features = await featuresPromise;
   if (features.timedOut || features.failed) markBootFallback("features");
   const musicEnabled = getInstallFeatures().music;
@@ -346,17 +359,28 @@ async function mount() {
       : Promise.resolve(),
     3_000,
   );
-  const [secrets, themes, locale, music] = await Promise.all([
+  // Saved folders outside the static fs/asset scope are allowed again before any view reads them.
+  const fsScopePromise =
+    "__TAURI_INTERNALS__" in window && !isAuxWindow && !isRemote
+      ? import("@/lib/fs-scope").then((m) => m.allowStoredFsPaths()).catch(() => {})
+      : undefined;
+  const [secrets, themes, locale, music, awards] = await Promise.all([
     secretsPromise,
     themesPromise,
     localePromise,
     musicPromise,
+    awardsPromise,
+    fsScopePromise,
+    durablePromise,
   ]);
   if (themes.timedOut || themes.failed) markBootFallback("themes");
   if (locale.timedOut || locale.failed) markBootFallback("locale");
   if (music.timedOut || music.failed) markBootFallback("music");
+  if (awards.timedOut || awards.failed) markBootFallback("awards");
   const secretsUnavailable = secrets.timedOut || secrets.failed;
   if (secretsUnavailable) startupMarkOnce("boot.secrets.unavailable");
+  // Needs both the restored roster and secrets.json, so it runs after their reads and before any reader.
+  if (!isAuxWindow && !isRemote) restoreStremioSessions();
   startupMarkOnce("boot.critical-done");
   // Retry queued Refract watches only from the regular app window.
   if (!isHdrOverlay && !isModal && !isCaptions && !isPip && !isVideoPip && !isDjDeck && !isRemote) {

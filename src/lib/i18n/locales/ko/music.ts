@@ -15,6 +15,13 @@ import musicPlaylists from "./music-playlists";
 import musicPossible from "./music-possible";
 import musicLegal from "./music-legal";
 const music: Record<string, string> = {
+  "music.connections.diagnosticsHelp":
+    "문제 해결을 위해 현재 재생 정보와 최근 진단 이벤트를 복사합니다.",
+  "music.recovery.copyDiagnostics": "재생 진단 복사",
+  "music.recovery.diagnosticsCopied": "재생 진단을 복사했습니다.",
+  "music.recovery.diagnosticsFailed":
+    "진단 정보를 복사하지 못했습니다. 아래에 보고서가 나타나면 수동으로 복사하세요.",
+  "music.recovery.diagnosticsCollecting": "재생 진단 수집 중...",
   "music.xxl.newer": "다음 기수",
   "music.xxl.older": "이전 기수",
   ...musicMiku,
@@ -291,6 +298,7 @@ const music: Record<string, string> = {
   "music.tab.forYou": "추천",
   "music.tab.explore": "둘러보기",
   "music.tab.library": "라이브러리",
+  "music.tab.sources": "소스",
   "music.search.scopeAll": "모든 소스",
   "music.hero.startCta": "소스 관리",
   "music.footer.sourceCount": "{total}개 중 {connected}개 연결됨",
@@ -484,6 +492,7 @@ const music: Record<string, string> = {
   "Lyrics earlier": "가사 앞당기기",
   "Lyrics later": "가사 늦추기",
   "Finding lyrics": "가사를 찾는 중",
+  "Unsynced lyrics": "동기화되지 않은 가사",
   "No lyrics for this track": "이 곡에는 가사가 없습니다",
   Karaoke: "노래방",
   Fullscreen: "전체 화면",

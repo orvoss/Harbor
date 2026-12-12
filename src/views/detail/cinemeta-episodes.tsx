@@ -1,9 +1,14 @@
+import {
+  HEATMAP_JUMP_EXPIRY_MS,
+  scrollToHeatmapEpisode,
+  type HeatmapJump,
+} from "./episode-heatmap-jump";
 import { getViewedSeason, setViewedSeason } from "@/lib/season-view-pref";
 import type { Season } from "@/lib/providers/tmdb";
 import { EpisodeReleaseCountdown } from "@/components/episode-release-countdown";
 import { Check, ChevronDown } from "lucide-react";
 import { Play } from "@/components/icons/play-filled";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { Meta } from "@/lib/cinemeta";
 import { EpisodeWatchedMenu, type WatchedMenuTarget } from "@/components/episode-watched-menu";
@@ -16,11 +21,19 @@ import {
 import { isNuvioProviderActive } from "@/lib/active-profile-id";
 import { Poster } from "@/components/poster";
 import { useSettings } from "@/lib/settings";
+import {
+  episodeSpoilerMasks,
+  spoilerMaskFor,
+  SPOILER_TEXT_CLASS,
+  SPOILER_THUMB_CLASS,
+  type SpoilerMask,
+} from "@/lib/spoilers";
 import { useLocalAwareSeriesPlay } from "@/lib/local-library/use-series-play";
 import { useT } from "@/lib/i18n";
 import { EpisodeDownloadButton } from "./episode-download-button";
 import { EpisodeReviewsButton } from "./episode-reviews-dialog";
 import { resumeDefaultSeason } from "@/lib/episode-progress";
+import { absoluteNumberFor, distinctAbsolute, seasonOffsets } from "@/lib/episode-absolute";
 import { DragStrip } from "@/components/drag-strip";
 import { EpisodeGrid } from "./episode-grid";
 import { EpisodeGridCard } from "./episode-grid-card";
@@ -33,6 +46,8 @@ import { EpisodeLayoutToggle } from "./episode-layout-toggle";
 import { isUpcomingDate } from "./helpers";
 import { EpisodeRatingBadge } from "./episode-rating-badge";
 import { useEpisodeImdbRatings } from "./use-episode-imdb-ratings";
+import { SeasonStepper } from "./season-stepper";
+import { useEpisodeAutoScroll, type AutoScrollTarget } from "./use-episode-auto-scroll";
 import {
   episodeNumber,
   episodeSeason,
@@ -50,6 +65,7 @@ export function CinemetaEpisodes({
   resumeSeason,
   resumeEpisode,
   imdbId,
+  heatmapJump,
   tmdbTvId,
   seasonPosters,
   seasonBackdrops,
@@ -57,6 +73,7 @@ export function CinemetaEpisodes({
   seasonOverviewsBySource,
   onSeasonSynopsisSource,
   synopsisOrder: synopsisOrderProp,
+  scrollRef,
 }: {
   meta: Meta;
   videos: NonNullable<Meta["videos"]>;
@@ -64,6 +81,8 @@ export function CinemetaEpisodes({
   resumeSeason?: number;
   resumeEpisode?: number;
   imdbId?: string | null;
+  /** A request from the episode heatmap to bring one episode into view. */
+  heatmapJump?: HeatmapJump | null;
   tmdbTvId?: number;
   seasonPosters?: Record<number, string>;
   seasonBackdrops?: Record<number, string>;
@@ -74,6 +93,7 @@ export function CinemetaEpisodes({
   >;
   onSeasonSynopsisSource?: (source: string | undefined) => void;
   synopsisOrder?: string[];
+  scrollRef: React.RefObject<HTMLElement | null>;
 }) {
   const t = useT();
   const { settings, update } = useSettings();
@@ -150,6 +170,10 @@ export function CinemetaEpisodes({
       })),
     [grouped],
   );
+  const offsets = useMemo(
+    () => seasonOffsets(seasonStats.map((s) => [s.seasonNumber, s.episodeCount] as const)),
+    [seasonStats],
+  );
 
   const allEpisodesOrdered = useMemo(
     () =>
@@ -169,6 +193,10 @@ export function CinemetaEpisodes({
       resumeDefaultSeason(meta.id, seasonStats, combinedWatched, resumeSeason),
   );
   const userPickedRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const handledHeatmapJump = useRef(heatmapJump?.nonce ?? 0);
+  const pendingHeatmapScroll = useRef<{ season: number; episode: number } | null>(null);
+  const [heatmapJumpVersion, setHeatmapJumpVersion] = useState(0);
 
   useEffect(() => {
     userPickedRef.current = false;
@@ -189,11 +217,75 @@ export function CinemetaEpisodes({
     settings.omdbKey,
   );
 
-  const selectSeason = (season: number) => {
-    userPickedRef.current = true;
-    setViewedSeason(meta.id, season);
-    setActive(season);
+  const activeEps = grouped.find((g) => g.seasonNumber === active)?.episodes ?? [];
+
+  const watchedAt = (season: number, number: number): boolean => {
+    const st = manualWatchedState(meta.id, season, number);
+    return st === true || (st === undefined && combinedWatched.has(`${season}:${number}`));
   };
+
+  const autoScrollTarget = useMemo<AutoScrollTarget>(() => {
+    const eps = grouped.find((g) => g.seasonNumber === active)?.episodes ?? [];
+    const idx = eps.findIndex((ep, i) => {
+      const season = episodeSeason(ep);
+      const number = episodeNumber(ep, i);
+      const st = manualWatchedState(meta.id, season, number);
+      return !(st === true || (st === undefined && combinedWatched.has(`${season}:${number}`)));
+    });
+    if (idx < 0) return null;
+    return { episode: episodeNumber(eps[idx], idx), first: idx === 0 };
+  }, [grouped, active, meta.id, combinedWatched]);
+  const markPicked = useEpisodeAutoScroll({
+    scrollRef,
+    scopeKey: meta.id,
+    seasonKey: String(active),
+    target: autoScrollTarget,
+    ready: activeEps.length > 0,
+  });
+
+  const selectSeason = useCallback(
+    (season: number) => {
+      markPicked();
+      userPickedRef.current = true;
+      setViewedSeason(meta.id, season);
+      setActive(season);
+    },
+    [markPicked, meta.id],
+  );
+
+  useEffect(() => {
+    if (!heatmapJump || heatmapJump.nonce === handledHeatmapJump.current) return;
+    handledHeatmapJump.current = heatmapJump.nonce;
+    // A single-season show may group its episodes under "no season" or another number.
+    const season =
+      grouped.length === 1 && grouped[0].seasonNumber !== heatmapJump.season
+        ? grouped[0].seasonNumber
+        : heatmapJump.season;
+    const request = { season, episode: heatmapJump.episode };
+    pendingHeatmapScroll.current = request;
+    // Bumps even when the season is already open, so the scroll effect below runs again.
+    setHeatmapJumpVersion((version) => version + 1);
+    selectSeason(season);
+    // A target that never shows up must not scroll the page later, after the user moved on.
+    setTimeout(() => {
+      if (pendingHeatmapScroll.current === request) pendingHeatmapScroll.current = null;
+    }, HEATMAP_JUMP_EXPIRY_MS);
+  }, [grouped, heatmapJump, selectSeason]);
+
+  useEffect(() => {
+    const pending = pendingHeatmapScroll.current;
+    if (!pending || active !== pending.season || activeEps.length === 0) return;
+    const attempt = () => scrollToHeatmapEpisode(rootRef.current, pending.season, pending.episode);
+    if (attempt()) {
+      pendingHeatmapScroll.current = null;
+      return;
+    }
+    // The row may not be painted yet: retry once on the next frame and keep the request alive.
+    const frame = requestAnimationFrame(() => {
+      if (attempt()) pendingHeatmapScroll.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, activeEps, heatmapJumpVersion]);
   const explorerItems = useMemo(() => {
     const tmdbByNumber = new Map((seasons ?? []).map((season) => [season.seasonNumber, season]));
     return grouped.map((group) => {
@@ -220,13 +312,6 @@ export function CinemetaEpisodes({
     });
   }, [grouped, seasons, seasonPosters, t]);
 
-  const activeEps = grouped.find((g) => g.seasonNumber === active)?.episodes ?? [];
-
-  const watchedAt = (season: number, number: number): boolean => {
-    const st = manualWatchedState(meta.id, season, number);
-    return st === true || (st === undefined && combinedWatched.has(`${season}:${number}`));
-  };
-
   const progressFor = (g: GridEpisode): Progress => ({
     ratio: 0,
     watched: watchedAt(g.season, g.number),
@@ -248,10 +333,13 @@ export function CinemetaEpisodes({
           key: `${meta.id}:${season}:${number}`,
           number,
           season,
+          heatmapSeason: season,
+          heatmapEpisode: number,
           title: ep.name || ep.title || t("Episode {n}", { n: number }),
           stills,
           runtime,
           airDate,
+          absoluteNumber: absoluteNumberFor(offsets, season, number),
           overview,
           upcoming: isUpcomingDate(airDate),
           rating: imdbRatings.get(`${season}:${number}`),
@@ -285,8 +373,13 @@ export function CinemetaEpisodes({
       playLocalAware,
       settings.instantPlay,
       settings.seasonSourceLock,
+      offsets,
     ],
   );
+
+  const masks = episodeSpoilerMasks(settings, gridEpisodes, (g) => progressFor(g).watched);
+  const spoilerFor = (g: GridEpisode) =>
+    masks.get(g) ?? spoilerMaskFor(settings, { watched: progressFor(g).watched, isNextUp: false });
 
   // Without any metadata source the shelf can only render placeholders.
   const hasSeasonMetadata =
@@ -325,7 +418,7 @@ export function CinemetaEpisodes({
   if (grouped.length === 0) return null;
 
   return (
-    <div data-episodes className="flex scroll-mt-24 flex-col gap-6">
+    <div ref={rootRef} data-episodes className="flex scroll-mt-24 flex-col gap-6">
       {showExplorer && (
         <SeasonExplorer
           key={meta.id}
@@ -339,12 +432,18 @@ export function CinemetaEpisodes({
         <h3 className="text-[22px] font-medium tracking-tight text-ink">{t("Episodes")}</h3>
         <div className="flex items-center gap-3">
           {grouped.length > 1 && (
-            <SeasonDropdown
-              seasons={grouped.map((g) => g.seasonNumber)}
-              items={explorer.items}
-              active={active}
-              onChange={selectSeason}
-            />
+            <SeasonStepper
+              keys={grouped.filter((g) => g.seasonNumber > 0).map((g) => String(g.seasonNumber))}
+              activeKey={String(active)}
+              onSelect={(key) => selectSeason(Number(key))}
+            >
+              <SeasonDropdown
+                seasons={grouped.map((g) => g.seasonNumber)}
+                items={explorer.items}
+                active={active}
+                onChange={selectSeason}
+              />
+            </SeasonStepper>
           )}
           <EpisodeLayoutToggle
             value={settings.episodeLayout}
@@ -363,6 +462,7 @@ export function CinemetaEpisodes({
             meta={meta}
             episodes={gridEpisodes}
             progressFor={progressFor}
+            spoilerFor={spoilerFor}
             onContextMenu={openWatchedMenu}
           />
         ) : settings.episodeLayout === "strip" ? (
@@ -377,6 +477,7 @@ export function CinemetaEpisodes({
                   meta={meta}
                   g={g}
                   progress={progressFor(g)}
+                  spoiler={spoilerFor(g)}
                   onContextMenu={openWatchedMenu}
                 />
               </div>
@@ -393,9 +494,11 @@ export function CinemetaEpisodes({
                   meta={meta}
                   ep={ep}
                   imdbRating={imdbRatings.get(`${season}:${epNumber}`)}
+                  absoluteNumber={absoluteNumberFor(offsets, season, epNumber)}
                   reviewsImdbId={reviewsImdbId}
                   flatIndex={ep.season == null ? i + 1 : undefined}
                   watched={watchedAt(season, epNumber)}
+                  spoiler={spoilerFor(gridEpisodes[i])}
                   onContextMenu={openWatchedMenu}
                 />
               );
@@ -427,16 +530,20 @@ export function CinemetaEpisodeRow({
   ep,
   flatIndex,
   imdbRating,
+  absoluteNumber,
   reviewsImdbId,
   watched = false,
+  spoiler,
   onContextMenu,
 }: {
   meta: Meta;
   ep: CinemetaVideo;
   flatIndex?: number;
   imdbRating?: number;
+  absoluteNumber?: number;
   reviewsImdbId?: string | null;
   watched?: boolean;
+  spoiler: SpoilerMask;
   onContextMenu?: (e: React.MouseEvent, season: number, episode: number, watched: boolean) => void;
 }) {
   const t = useT();
@@ -446,6 +553,7 @@ export function CinemetaEpisodeRow({
   const epNumber = ep.episode ?? ep.number ?? flatIndex ?? 1;
   const season = ep.season ?? 0;
   const runtime = ep.runtime ?? null;
+  const absolute = distinctAbsolute(absoluteNumber, epNumber);
   const playEpisode = {
     season: ep.season ?? 0,
     episode: epNumber,
@@ -457,6 +565,9 @@ export function CinemetaEpisodeRow({
   };
   return (
     <div
+      data-ep={epNumber}
+      data-heatmap-season={season}
+      data-heatmap-episode={epNumber}
       data-no-card-ring
       onContextMenu={onContextMenu ? (e) => onContextMenu(e, season, epNumber, watched) : undefined}
       className="group flex items-center gap-4 rounded-lg px-4 py-5 transition-colors hover:bg-elevated/30"
@@ -472,12 +583,14 @@ export function CinemetaEpisodeRow({
         className="flex min-w-0 flex-1 gap-6 text-start"
       >
         <div className="relative w-[200px] shrink-0 overflow-hidden rounded-lg">
-          <Poster
-            src={ep.thumbnail}
-            seed={ep.id ?? `${meta.id}-${ep.season}-${epNumber}`}
-            ratio="landscape"
-            lazy
-          />
+          <div className={spoiler.thumb ? SPOILER_THUMB_CLASS : undefined}>
+            <Poster
+              src={ep.thumbnail}
+              seed={ep.id ?? `${meta.id}-${ep.season}-${epNumber}`}
+              ratio="landscape"
+              lazy
+            />
+          </div>
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/40 opacity-0 transition-opacity group-hover:opacity-100">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-ink text-canvas">
               <Play size={18} fill="currentColor" />
@@ -500,12 +613,15 @@ export function CinemetaEpisodeRow({
           )}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <h4 className="truncate text-[16px] font-semibold text-ink">
+          <h4
+            className={`truncate text-[16px] font-semibold text-ink ${spoiler.title ? SPOILER_TEXT_CLASS : ""}`}
+          >
             {ep.name || ep.title || formatAired(aired) || t("Episode {n}", { n: epNumber })}
           </h4>
           <p className="text-[12px] text-ink-subtle">
             {[
               ep.season != null ? `S${ep.season} E${epNumber}` : null,
+              absolute != null ? t("Abs E{n}", { n: absolute }) : null,
               runtime ? t("{n} min", { n: runtime }) : null,
               formatAired(aired),
             ]
@@ -514,7 +630,9 @@ export function CinemetaEpisodeRow({
           </p>
           <EpisodeReleaseCountdown date={aired} />
           {(ep.overview ?? ep.description) && (
-            <p className="line-clamp-2 text-[13.5px] leading-relaxed text-ink-muted">
+            <p
+              className={`line-clamp-2 text-[13.5px] leading-relaxed text-ink-muted ${spoiler.desc ? SPOILER_TEXT_CLASS : ""}`}
+            >
               {ep.overview ?? ep.description}
             </p>
           )}

@@ -1,6 +1,10 @@
+import readerTools from "./tr/reader-tools";
 import seekSteps from "./tr/seek-steps";
+import episodeHeatmap from "./tr/episode-heatmap";
 import reviews from "./tr/reviews";
 import playOrders from "./tr/play-orders";
+import pickerModern from "./tr/picker-modern";
+import hdrAuto from "./tr/hdr-auto";
 import gameRomLibrary from "./tr/game-rom-library";
 import gameNotes from "./tr/game-notes";
 import gameLibraryRefinements from "./tr/game-library-refinements";
@@ -69,6 +73,7 @@ import gameCompanion from "./tr/game-companion";
 import gameWow from "./tr/game-wow";
 import gameSearch from "./tr/game-search";
 import mediaStart from "./tr/media-start";
+import christmas from "./tr/christmas";
 import spooktober from "./tr/spooktober";
 import listenTogether from "./tr/listen-together";
 import music from "./tr/music";
@@ -101,6 +106,7 @@ import plugins from "./tr/plugins";
 import brands from "./tr/brands";
 import bpSports from "./tr/bp-sports";
 import queueBasket from "./tr/queue-basket";
+import smartPicture from "./tr/smart-picture";
 import liveWeb from "./tr/live-web";
 
 import nytTv from "./tr/nyt-tv";
@@ -114,6 +120,7 @@ const tr: Record<string, string> = {
   "Age ratings and content notes when playback starts.":
     "Oynatma başladığında yaş sınırları ve içerik uyarıları.",
   ...gameCommunity,
+  ...episodeHeatmap,
   ...torrentDialog,
   "nav.games": "Oyunlar",
   "games.explore": "Keşfet",
@@ -275,7 +282,10 @@ const tr: Record<string, string> = {
   "games.cache.price": "Güncel fiyatı görmek için Steam’i açın.",
   ...mediaStart,
   ...spooktober,
+  ...christmas,
   ...videoCast,
+  ...castStudio,
+  ...externalAudio,
   ...music,
   ...contextActionsFallback,
 
@@ -374,8 +384,11 @@ const tr: Record<string, string> = {
   ...gameRomLibrary,
   ...gameNotes,
   ...playOrders,
+  ...pickerModern,
+  ...hdrAuto,
   ...reviews,
   ...queueBasket,
+  ...smartPicture,
   ...liveWeb,
   ...seekSteps,
   "Refract sync": "Refract eşitlemesi",
@@ -434,7 +447,10 @@ const tr: Record<string, string> = {
   "Refract could not confirm the watchlist change. Try again.":
     "Refract izleme listesi değişikliğini doğrulayamadı. Tekrar dene.",
   "Refract HTTP {status}": "Refract HTTP {status}",
+  ...readerTools,
 };
 
 export default tr;
 import videoCast from "./tr/video-cast";
+import castStudio from "./tr/cast-studio";
+import externalAudio from "./tr/external-audio";

@@ -1380,6 +1380,10 @@ export function useKeyboardNavigation(options: TVNavigationOptions = {}) {
         // Always swallow Back/Escape so WebView/OS never treat it as close-app.
         e.preventDefault();
         e.stopPropagation();
+        // A held key repeats keydown. Once the first press closes the top layer
+        // (e.g. player chat history), a repeat would fall through to leaving
+        // the player. The player's own shortcut handler ignores repeats too.
+        if (e.repeat) return;
         runBack();
         return;
       }
@@ -1396,6 +1400,22 @@ export function useKeyboardNavigation(options: TVNavigationOptions = {}) {
         document.activeElement === target;
 
       const dir = getDirection(e);
+
+      // The open manga reader owns its directional shortcuts. Do not steal
+      // them for global spatial focus navigation, even if focus is on body.
+      if (
+        dir &&
+        !e.shiftKey &&
+        document.querySelector('[data-reader-keyboard-active="true"]') &&
+        !document.querySelector(
+          '[data-reader-panel],[data-reader-keyboard-overlay],[data-dropdown-menu],dialog[open],[aria-modal="true"]',
+        ) &&
+        !targetIsRange &&
+        !targetIsSelect &&
+        !isEditable(target) &&
+        !isLocallyManaged(target)
+      )
+        return;
 
       if (dir && (targetIsRange || targetIsSelect)) {
         if (!arrowsRef.current) return;

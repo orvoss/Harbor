@@ -1462,8 +1462,6 @@ const settings: Record<string, string> = {
   "My library": "Minha biblioteca",
   Anticipated: "Mais aguardados",
   "Custom calendar": "Calendário personalizado",
-  "Harbor checks harborcommunity.site for new versions and installs them in place. Nothing installs until you choose to, and a dismissed update never nags you again.":
-    "O Harbor verifica o harborcommunity.site em busca de novas versões e as instala no local. Nada é instalado até você decidir, e uma atualização dispensada nunca mais incomoda.",
   "Library, watch progress, and addon collection sync from this account.":
     "Biblioteca, progresso de reprodução e coleção de addons são sincronizados a partir desta conta.",
   "Export your entire Harbor setup to a single file, then restore it on a new computer or keep it as a backup. Everything is included except your Stremio sign-in.":
@@ -1592,6 +1590,7 @@ const settings: Record<string, string> = {
   "HDR display mode": "Modo de exibição HDR",
   "Keeps Harbor embedded but lifts the HDR video onto its own opaque plane with the controls floating above, so Windows shows true HDR without the brightness slider dimming it. Needs HDR-to-SDR tonemapping off.":
     "Mantém o Harbor incorporado, mas eleva o vídeo HDR para seu próprio plano opaco com os controles flutuando acima, para que o Windows exiba HDR verdadeiro sem que o controle de brilho o escureça. Requer o mapeamento de tons HDR para SDR desativado.",
+  "Legacy compatibility option": "Opção de compatibilidade legada",
   "Line-free video mode": "Modo de vídeo sem linhas",
   "Forces a compatibility present mode that removes a thin bright line some monitors show at the screen edge. Side effects: 4K playback can drop to a slideshow and HDR content looks dimmer (this mode bypasses the HDR display path). Leave OFF unless you see that line. Restart playback to apply.":
     "Força um modo de compatibilidade de apresentação que remove uma linha fina e clara que alguns monitores mostram na borda da tela. Efeitos colaterais: a reprodução em 4K pode virar uma apresentação de slides e o conteúdo HDR fica mais escuro (esse modo ignora o caminho de exibição HDR). Deixe DESATIVADO a menos que você veja essa linha. Reinicie a reprodução para aplicar.",
@@ -1824,8 +1823,6 @@ const settings: Record<string, string> = {
     "Atenção: se o Stremio também estiver instalado, o Windows pode perguntar qual app usar na primeira vez que um link stremio:// for acionado. Escolha o Harbor para fixar a escolha.",
   "stremio:// links now open in the Stremio app. Harbor will only install when you trigger it from inside Harbor.":
     "links stremio:// agora abrem no app Stremio. O Harbor só instalará quando você acioná-lo de dentro do Harbor.",
-  "Checking harborcommunity.site for a newer build.":
-    "Verificando harborcommunity.site em busca de uma build mais recente.",
   "Downloading {pct}%": "Baixando {pct}%",
   "Downloaded. Ready to install and restart.": "Baixado. Pronto para instalar e reiniciar.",
   "Installing. Harbor will restart.": "Instalando. O Harbor será reiniciado.",

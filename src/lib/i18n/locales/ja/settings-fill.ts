@@ -122,8 +122,6 @@ const settingsFill: Record<string, string> = {
     "上のスイッチをオンにすると、スマートフォンリモコンとマンガリーダーリモコンのアドレスがここに表示されます。",
   "On a beta that's giving you trouble? Pick an earlier build below and run its installer over your current copy. Your library, settings, and downloads all stay put.":
     "ベータ版で問題が起きていますか？下から以前のビルドを選び、現在のアプリに上書きする形でインストーラーを実行してください。ライブラリ、設定、ダウンロードはすべてそのまま維持されます。",
-  "While beta updates are on, Harbor offers the newest build again on its next check. Turn beta updates off above to stay on an earlier one.":
-    "ベータアップデートがオンの間は、次回の確認時にHarborが最新ビルドを再び案内します。以前のビルドを使い続けるには、上でベータアップデートをオフにしてください。",
   "Picture shaders run on the bundled mpv engine in the Harbor desktop app. They have no effect in the browser.":
     "映像シェーダーは、Harborデスクトップアプリに同梱のmpvエンジンで動作します。ブラウザでは効果がありません。",
   "Download the desktop app to use shaders.":
@@ -181,8 +179,8 @@ const settingsFill: Record<string, string> = {
   "Harbor's built-in OpenSubtitles search, on by default. If you install an OpenSubtitles addon, this steps aside automatically so your results are never duplicated.":
     "Harbor内蔵のOpenSubtitles検索です。デフォルトでオンになっています。OpenSubtitlesアドオンをインストールすると、結果が重複しないよう内蔵検索は自動的に無効になります。",
   Wyzie: "Wyzie",
-  "A fast community subtitle index. Off by default; turn it on for extra coverage on newer or niche releases.":
-    "高速なコミュニティ字幕インデックスです。デフォルトではオフです。新作やニッチな作品の検索範囲を広げるにはオンにしてください。",
+  "Search the Wyzie community subtitle index. Requires an API key.":
+    "Wyzie のコミュニティ字幕インデックスを検索します。API キーが必要です。",
   "Subtitle addons": "字幕アドオン",
   SUBDL: "SUBDL",
   "A large multi-language subtitle database. Off until you add your free SUBDL API key.":

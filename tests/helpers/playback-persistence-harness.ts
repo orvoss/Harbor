@@ -35,6 +35,7 @@ export function playbackPersistenceHarness(kind: "local" | "cloud" = "local") {
   const refractWatches: any[][] = [];
   let refractThreshold: number | null = null;
   let profileId = "fixture";
+  let stremioPushOk = () => true;
   let trackerSession = {};
   const cloudWrites: any[][] = [];
   const identityRequests: any[][] = [],
@@ -108,11 +109,18 @@ export function playbackPersistenceHarness(kind: "local" | "cloud" = "local") {
       return () => listeners.delete(fn);
     },
     useSettings: () => ({ settings: { anilistAutoSync: false, malAutoSync: false } }),
+    isAnimePlayback: (src: any) =>
+      src.meta.type === "anime" ||
+      src.isAnime === true ||
+      !!src.episode?.kitsuStreamId ||
+      /^(kitsu|mal|anilist|anidb):/.test(src.meta.id),
+    configuredWatchedThreshold: (settings: any, anime: boolean) =>
+      (anime ? settings.animeWatchedThreshold : settings.nonAnimeWatchedThreshold) ?? null,
     ANIME_CLOUD_ID: /^(kitsu|mal|anilist|anidb):/,
     CLOUD_OK: /^(tt|tmdb:)/,
     syncSeriesWatchedToStremio: (...args: any[]) => {
       synced.push(args);
-      return Promise.resolve();
+      return Promise.resolve(stremioPushOk());
     },
     isNaturalEnd,
     isPlaybackFinished,
@@ -190,6 +198,9 @@ export function playbackPersistenceHarness(kind: "local" | "cloud" = "local") {
     setProfile: (id: string) => {
       profileId = id;
     },
+    setStremioPush: (ok: () => boolean) => {
+      stremioPushOk = ok;
+    },
     setCloudRead: (read: () => Promise<any>) => {
       cloudRead = read;
     },
@@ -208,13 +219,15 @@ export function playbackPersistenceHarness(kind: "local" | "cloud" = "local") {
     switchTrackerSession() {
       trackerSession = {};
     },
-    enableAnimeSync() {
+    enableAnimeSync(watchedThreshold: number | null = null) {
       dependencies.useSettings = () => ({
         settings: {
           anilistAutoSync: true,
           malAutoSync: true,
           anilistCountRewatches: true,
           malCountRewatches: true,
+          animeWatchedThreshold: watchedThreshold,
+          nonAnimeWatchedThreshold: watchedThreshold,
         },
       });
       dependencies.animeIdentityEligible = () => true;

@@ -122,8 +122,6 @@ const settingsFill: Record<string, string> = {
     "Bật công tắc phía trên để địa chỉ điều khiển từ xa bằng điện thoại và điều khiển từ xa cho trình đọc manga xuất hiện tại đây.",
   "On a beta that's giving you trouble? Pick an earlier build below and run its installer over your current copy. Your library, settings, and downloads all stay put.":
     "Bản beta đang gây lỗi? Chọn một bản dựng cũ hơn bên dưới rồi chạy trình cài đặt đè lên bản hiện tại. Thư viện, cài đặt và nội dung tải xuống vẫn được giữ nguyên.",
-  "While beta updates are on, Harbor offers the newest build again on its next check. Turn beta updates off above to stay on an earlier one.":
-    "Khi vẫn bật cập nhật beta, Harbor sẽ tiếp tục đề xuất bản dựng mới nhất ở lần kiểm tra tiếp theo. Tắt cập nhật beta ở trên để tiếp tục dùng bản cũ hơn.",
   "Picture shaders run on the bundled mpv engine in the Harbor desktop app. They have no effect in the browser.":
     "Shader hình ảnh chạy trên công cụ mpv tích hợp trong ứng dụng Harbor cho máy tính. Chúng không có tác dụng trong trình duyệt.",
   "Download the desktop app to use shaders.": "Tải ứng dụng máy tính để dùng shader.",
@@ -180,8 +178,8 @@ const settingsFill: Record<string, string> = {
   "Harbor's built-in OpenSubtitles search, on by default. If you install an OpenSubtitles addon, this steps aside automatically so your results are never duplicated.":
     "Tính năng tìm kiếm OpenSubtitles tích hợp của Harbor, được bật theo mặc định. Nếu bạn cài đặt tiện ích bổ sung OpenSubtitles, tính năng này sẽ tự động nhường chỗ để kết quả không bao giờ bị trùng lặp.",
   Wyzie: "Wyzie",
-  "A fast community subtitle index. Off by default; turn it on for extra coverage on newer or niche releases.":
-    "Chỉ mục phụ đề cộng đồng tốc độ cao. Tắt theo mặc định; hãy bật để mở rộng phạm vi cho các bản phát hành mới hoặc kén người xem.",
+  "Search the Wyzie community subtitle index. Requires an API key.":
+    "Tìm trong chỉ mục phụ đề cộng đồng Wyzie. Cần khóa API.",
   "Subtitle addons": "Tiện ích bổ sung phụ đề",
   SUBDL: "SUBDL",
   "A large multi-language subtitle database. Off until you add your free SUBDL API key.":

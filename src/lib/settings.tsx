@@ -25,21 +25,34 @@ import { loadFontData, saveFontData } from "./font-storage";
 import { isRemovedBuiltinAvatar } from "./avatars/catalog";
 import { isLinuxDesktop } from "@/lib/platform";
 import { svpApply } from "@/lib/svp";
+import { legacyCleanupDeletesActiveCache } from "@/lib/player/disk-cache";
 import {
   forkToProfile,
   loadEffective,
   persistEffective,
   readActiveSource,
+  readSettingsSecrets,
   recoverSettingsFile,
   seedSharedFromLegacy,
   sourceKeyFor,
+  writeSettingsSecrets,
 } from "./settings/profile-store";
+import { changedSecrets, mergeSecrets } from "./settings/secret-fields";
+import { setTmdbKey } from "./settings/tmdb-key";
+import {
+  flushSecrets,
+  getSecretsWriteStatus,
+  subscribeSecretsSettled,
+  subscribeSecretsWriteStatus,
+} from "./secret-store";
 import type { Settings, StreamingService } from "./settings/types";
 import { mergeRecoveredSettings, recoveryMatchesSource } from "./settings/recovery";
 import { markSectionDirty } from "./profile-sync/scheduler";
 import { configureLayoutStore } from "./layout-sync/store";
 import { SYNCED_SETTINGS_FIELDS } from "./layout-sync/sections";
 import { startTrayMenuBridge, type TrayMenuBridge } from "./tray-menu-bridge";
+import { setCurrentWatchedThresholds } from "./watched-threshold";
+import { setDownloadUpscalePolicy } from "./manga/upscale/download-policy";
 
 export type {
   ContentCategory,
@@ -80,6 +93,13 @@ export function SettingsProvider({
     setUiLanguage(s.uiLanguage, s.region);
     return s;
   });
+  setCurrentWatchedThresholds(settings);
+  setDownloadUpscalePolicy({
+    enabled: settings.mangaUpscaleEnabled && settings.mangaPreUpscaleDownloads,
+    keepUpscaledOnly: settings.mangaKeepUpscaledOnly,
+    quality: settings.mangaUpscaleQuality,
+    autoDownload: settings.mangaUpscaleAutoDownload,
+  });
   const [settingsReady, setSettingsReady] = useState(false);
   const settingsReadyRef = useRef(settingsReady);
   useEffect(() => {
@@ -101,6 +121,7 @@ export function SettingsProvider({
   }, [settings.uiLanguage, settings.region]);
 
   setTmdbLanguage(settings.tmdbLanguage);
+  setTmdbKey(settings.tmdbKey);
   setPosterLanguage(settings.tmdbImageLangs, settings.tmdbLanguage, settings.uiLanguage);
 
   const lastSavedImageRef = useRef<{ profileId: string; image: string | null }>({
@@ -149,11 +170,16 @@ export function SettingsProvider({
   // Remove the app-owned subfolder from a custom playback cache chosen in an
   // older version. The path stays until cleanup succeeds, so an offline drive
   // is retried on the next launch instead of being forgotten.
+  const legacyCleanupBlocked = legacyCleanupDeletesActiveCache(settings);
   useEffect(() => {
     const dir = settings.playbackCacheDir;
     if (!settingsReady || !dir || !("__TAURI_INTERNALS__" in window)) return;
     let cancelled = false;
-    void invoke("cleanup_legacy_playback_cache", { dir })
+    // While the opt-in disk cache writes to that subfolder, forget the legacy path without deleting it.
+    const cleanup = legacyCleanupBlocked
+      ? Promise.resolve()
+      : invoke("cleanup_legacy_playback_cache", { dir });
+    void cleanup
       .then(() => {
         if (!cancelled) {
           setSettings((s) => (s.playbackCacheDir ? { ...s, playbackCacheDir: "" } : s));
@@ -163,7 +189,7 @@ export function SettingsProvider({
     return () => {
       cancelled = true;
     };
-  }, [settingsReady, settings.playbackCacheDir]);
+  }, [settingsReady, settings.playbackCacheDir, legacyCleanupBlocked]);
 
   useEffect(() => {
     setSettings((s) => (isRemovedBuiltinAvatar(s.harborAvatar) ? { ...s, harborAvatar: null } : s));
@@ -181,6 +207,53 @@ export function SettingsProvider({
     lastSavedImageRef.current = { profileId: activeId, image: img };
     void saveBgImage(img, activeId);
   }, [settings.theme.backgroundImage]);
+
+  // Settling merges stored secrets (store wins) and bumps the epoch, so one persist moves blob-only keys to the store.
+  const [secretsEpoch, setSecretsEpoch] = useState(0);
+  useEffect(
+    () =>
+      subscribeSecretsSettled(() => {
+        const { profileId, linked } = sourceRef.current;
+        setSettings((s) => mergeSecrets(s, readSettingsSecrets(profileId, linked)));
+        setSecretsEpoch((n) => n + 1);
+      }),
+    [],
+  );
+  // The blob carries its secrets while secrets.json writes fail, so each change of write health re-persists it.
+  useEffect(() => {
+    let ok = getSecretsWriteStatus().ok;
+    return subscribeSecretsWriteStatus(() => {
+      if (getSecretsWriteStatus().ok === ok) return;
+      ok = !ok;
+      setSecretsEpoch((n) => (n === 0 ? 0 : n + 1));
+    });
+  }, []);
+  // Secret edits reach the store only after settling and only within one scope, so a profile switch never copies keys.
+  const secretBaselineRef = useRef<{ settings: Settings; scope: string } | null>(null);
+  useEffect(() => {
+    if (secretsEpoch === 0) return;
+    const { profileId, linked } = sourceRef.current;
+    const scope = sourceKeyFor(profileId, linked);
+    const prev = secretBaselineRef.current;
+    secretBaselineRef.current = { settings, scope };
+    if (prev?.scope !== scope) return;
+    writeSettingsSecrets(profileId, linked, changedSecrets(prev.settings, settings));
+  }, [settings, secretsEpoch]);
+  // Leaving the page writes secrets.json at once, since the blob may already have dropped its copies.
+  useEffect(() => {
+    const flush = () => void flushSecrets();
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      document.removeEventListener("visibilitychange", onHidden);
+    };
+  }, []);
 
   useEffect(() => {
     if (!settingsReady) return;
@@ -202,7 +275,7 @@ export function SettingsProvider({
         }
       }
     }
-  }, [preserveStoredHarborCursor, settings, settingsReady]);
+  }, [preserveStoredHarborCursor, settings, settingsReady, secretsEpoch]);
 
   // Apply the saved frame rate once per launch on Linux, so a vpy written by an
   // older choice matches the setting. Never launches SVP; failures stay silent.
@@ -691,4 +764,17 @@ export function useSettings() {
   const v = useContext(Ctx);
   if (!v) throw new Error("useSettings outside SettingsProvider");
   return v;
+}
+
+/**
+ * Lets everything below read `settings` in place of the saved ones, for as
+ * long as it is mounted. `update` still writes the saved settings.
+ */
+export function SettingsScope({ settings, children }: { settings: Settings; children: ReactNode }) {
+  const saved = useSettings();
+  const value = useMemo(
+    () => (saved.settings === settings ? saved : { ...saved, settings }),
+    [saved, settings],
+  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

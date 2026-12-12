@@ -12,6 +12,7 @@ import { readPlayerVolume } from "@/lib/player-volume";
 import { playerMagnetUrl, setPlayerActions } from "@/lib/player-actions";
 import type { PlayerBridge, PlayerSnapshot } from "@/lib/player/bridge";
 import { useSettings } from "@/lib/settings";
+import { isAnimePlayback, watchedThreshold } from "@/lib/watched-threshold";
 import { useSimklScrobble } from "@/lib/simkl/scrobble-hook";
 import { useTraktScrobble } from "@/lib/trakt/scrobble-hook";
 import { usePublicMetaDbScrobble } from "@/lib/publicmetadb/scrobble-hook";
@@ -52,6 +53,7 @@ import { sdhSafeForLanguage } from "@/lib/subtitles/sdh-filter";
 const HDR_NATIVE_GAMMAS = new Set(["pq", "hlg"]);
 
 export function usePlayerMedia(params: {
+  embedActive: boolean;
   src: PlayerSrc;
   snap: PlayerSnapshot;
   engine: "html5" | "mpv";
@@ -89,6 +91,7 @@ export function usePlayerMedia(params: {
     season,
     episode,
   } = params;
+  const watchedThresholdRatio = watchedThreshold(settings, isAnimePlayback(src), 90) / 100;
 
   useWebviewMemory(engine === "mpv");
   const progressRef = useRef(0);
@@ -122,7 +125,7 @@ export function usePlayerMedia(params: {
     const purge = () =>
       !torrentPlaybackStartedRef.current ||
       settings.streamCacheRetentionHours === 0 ||
-      (settings.deleteWatchedDownloads && progressRef.current >= 0.9);
+      (settings.deleteWatchedDownloads && progressRef.current >= watchedThresholdRatio);
     retainTorrentUsage(hash, ownerId, { preservePendingDelete: true });
     claimTorrentPlaybackHandoff(hash);
     if (settings.torrentFullDownload) startFullDownload(hash, src.url);
@@ -139,6 +142,7 @@ export function usePlayerMedia(params: {
     settings.keepStreamDownloadsInBackground,
     settings.streamCacheRetentionHours,
     settings.deleteWatchedDownloads,
+    watchedThresholdRatio,
   ]);
 
   useEffect(() => () => stopAllFullDownloads(), []);
@@ -167,6 +171,8 @@ export function usePlayerMedia(params: {
     subtitlePreflightSettled,
   } = useTrackAutoload({
     bridgeRef,
+    bridgeReady,
+    bridgeKey,
     src,
     snap,
     engine,
@@ -240,10 +246,7 @@ export function usePlayerMedia(params: {
   // window. "True HDR, separate window" keeps playerMpvEmbed on but moves the
   // video to a separate VO window, so keying only off playerMpvEmbed drew the
   // HTML subtitle overlay on the Harbor window while mpv played elsewhere.
-  const videoInHarborWebview =
-    engine === "mpv"
-      ? settings.playerMpvEmbed && !(isWindowsDesktop() && settings.playerHdrOpaqueWindow)
-      : false;
+  const videoInHarborWebview = engine === "mpv" && params.embedActive;
   const subEmbed = engine === "mpv" && videoInHarborWebview;
   const mpvNativeWindow = engine === "mpv" && !videoInHarborWebview;
   const hdrNativeSurface =
@@ -295,6 +298,7 @@ export function usePlayerMedia(params: {
   const hideSdh = settings.subHideSdh && sdhFilterAllowed;
   const controlsInset = useSubtitleLiftCover(settings.subLiftAboveControls, settings.subMarginY);
   const subLiftPct = useSubStyleApply({
+    embedActive: params.embedActive,
     engine,
     settings,
     assNativeActive,
@@ -364,9 +368,7 @@ export function usePlayerMedia(params: {
     enabledSetting: settings.animeIdentityEnabled && settings.animeIdentityLiveScrobbleEnabled,
   });
   const trackerSrc = useMemo(
-    () => liveScrobble.proof
-      ? { ...src, episode: liveScrobble.proof.episode }
-      : src,
+    () => (liveScrobble.proof ? { ...src, episode: liveScrobble.proof.episode } : src),
     [src, liveScrobble.proof],
   );
   useTraktScrobble({ src: trackerSrc, snap, liveScrobble });
@@ -433,7 +435,15 @@ export function usePlayerMedia(params: {
   ]);
 
   useActualPlayback(src, snap);
-  useResumeAutosave({ src, snap, season, episode, resolvedImdbId, resolvedImdbVerified, liveScrobble });
+  useResumeAutosave({
+    src,
+    snap,
+    season,
+    episode,
+    resolvedImdbId,
+    resolvedImdbVerified,
+    liveScrobble,
+  });
   useStremioSync({
     src,
     snap,

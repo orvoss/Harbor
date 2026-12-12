@@ -159,6 +159,7 @@ const catalog: Record<string, string> = {
   "Get SVP (free)": "Dapatkan SVP (gratis)",
   "Get Started": "Mulai",
   "Get a discount for paying early": "Dapatkan diskon dengan membayar lebih awal",
+  "Get a free key at sub.wyzie.io/redeem": "Dapatkan kunci gratis di sub.wyzie.io/redeem",
   "Get a free key at opensubtitles.com": "Dapatkan kunci gratis di opensubtitles.com",
   "Get a free key at subdl.com": "Dapatkan kunci gratis di subdl.com",
   "Get a free key at themoviedb.org": "Dapatkan kunci gratis di themoviedb.org",
@@ -266,6 +267,9 @@ const catalog: Record<string, string> = {
   "Guest Stars": "Bintang Tamu",
   "Guest Stars · {n}": "Bintang Tamu · {n}",
   "Guests pick their own source": "Tamu memilih sumber sendiri",
+  "Chat history": "Riwayat obrolan",
+  "Keep chat history open": "Biarkan riwayat obrolan tetap terbuka",
+  "Shows earlier messages over the video": "Menampilkan pesan sebelumnya di atas video",
   Guide: "Panduan",
   "Guide address": "Alamat panduan",
   "Guide data only": "Hanya data panduan",
@@ -353,8 +357,6 @@ const catalog: Record<string, string> = {
     "Harbor memeriksa secara otomatis setiap beberapa jam.",
   "Harbor checks harborcommunity.site for new versions and installs them in place.":
     "Harbor memeriksa versi baru di harborcommunity.site dan menginstalnya langsung.",
-  "Harbor checks harborcommunity.site for new versions and installs them in place. Nothing installs until you choose to, and a dismissed update never nags you again.":
-    "Harbor memeriksa versi baru di harborcommunity.site dan menginstalnya langsung. Tidak ada yang diinstal sampai Anda memilihnya, dan pembaruan yang diabaikan tidak akan mengganggu Anda lagi.",
   "Harbor could not find these": "Harbor tidak dapat menemukan item berikut",
   "Harbor could not open its web server. Try again, or set this up on the TV.":
     "Harbor tidak dapat membuka server webnya. Coba lagi, atau siapkan ini di TV.",

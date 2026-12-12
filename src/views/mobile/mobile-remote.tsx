@@ -8,11 +8,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Check, WifiOff } from "lucide-react";
+import { Check, QrCode, WifiOff } from "lucide-react";
 import type { Meta } from "@/lib/cinemeta";
 import type { RemoteCommand, RemoteSnapshot } from "@/lib/remote/protocol";
 import { useRemoteClient } from "@/lib/remote/use-remote-client";
+import { isChapterScopedCommand, readingScope } from "@/lib/remote/manga-devices";
 import { useSettings } from "@/lib/settings";
+import { useT } from "@/lib/i18n";
 
 type PlayOpts = { season?: number; episode?: number; resume?: boolean };
 
@@ -27,7 +29,27 @@ type MobileRemoteValue = {
 const Ctx = createContext<MobileRemoteValue | null>(null);
 
 export function MobileRemoteProvider({ children }: { children: ReactNode }) {
-  const { status, snapshot, sendCommand } = useRemoteClient();
+  const t = useT();
+  const {
+    status,
+    snapshot,
+    sendCommand: sendRawCommand,
+    unauthorized,
+    updateRequired,
+  } = useRemoteClient();
+  const scope = snapshot.manga
+    ? (snapshot.manga.scope ?? readingScope(snapshot.manga.mangaId, snapshot.manga.chapterId))
+    : undefined;
+  const sendCommand = useCallback(
+    (command: RemoteCommand) => {
+      if (isChapterScopedCommand(command)) {
+        if (!scope) return false;
+        return sendRawCommand({ ...command, scope: command.scope ?? scope });
+      }
+      return sendRawCommand(command);
+    },
+    [scope, sendRawCommand],
+  );
   const { settings, update } = useSettings();
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const timer = useRef<number>(0);
@@ -123,6 +145,31 @@ export function MobileRemoteProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {children}
+      {updateRequired && (
+        <div
+          role="alert"
+          className="fixed inset-x-4 top-4 z-[100] flex items-center justify-between gap-3 rounded-xl bg-danger px-4 py-3 text-sm text-white"
+        >
+          <span>{t("Refresh the Harbor remote page to update the reader controls.")}</span>
+          <button type="button" className="underline" onClick={() => location.reload()}>
+            {t("Refresh")}
+          </button>
+        </div>
+      )}
+      {unauthorized && (
+        <div
+          role="alert"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex justify-center px-4"
+          style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)" }}
+        >
+          <div className="flex max-w-[420px] items-center gap-2.5 rounded-2xl bg-danger/90 px-4 py-3 text-[13.5px] font-semibold text-white shadow-[0_8px_28px_-8px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+            <QrCode size={18} strokeWidth={2.4} className="shrink-0" />
+            {t(
+              "This remote isn't paired. Scan the QR code in Harbor's settings on your computer again.",
+            )}
+          </div>
+        </div>
+      )}
       {flash && (
         <div
           className="pointer-events-none fixed inset-x-0 top-0 z-[60] flex justify-center px-4"

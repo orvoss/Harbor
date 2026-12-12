@@ -22,7 +22,7 @@ import { externalMpvEnabled } from "@/lib/player/external-mpv";
 import { hasImportedSubTitle, markImportedSub, useImportedSubs } from "@/lib/player/imported-subs";
 import { setSecondarySub } from "@/lib/player/secondary-sub";
 import { useSettings } from "@/lib/settings";
-import { filterTracksByPreferredLanguage } from "@/lib/subtitles/language";
+import { splitTracksByPreferredLanguage } from "@/lib/subtitles/language";
 import { subtitleTrackLanguageLabel } from "@/lib/subtitles/track-label";
 import { setBpFocus } from "../bp-focus-core";
 import { useBpT } from "../bp-i18n";
@@ -77,15 +77,22 @@ export function BpPlayerSubtitles(props: BpPlayerSubtitlesProps) {
     settings.preferredSubLangs.length > 0
       ? settings.preferredSubLangs
       : settings.preferredLanguages;
-  const langTracks = useMemo(() => {
-    const keep = new Set(filterTracksByPreferredLanguage(tracks, preferred));
-    for (const track of tracks) {
-      if (hasImportedSubTitle(track.title) || importedTitles.has(track.title ?? ""))
-        keep.add(track);
-      if (track.id === selectedId || track.secondary) keep.add(track);
-    }
-    return tracks.filter((track) => keep.has(track));
-  }, [tracks, preferred, importedTitles, selectedId]);
+  // Lasts while the panel is open: the language setting itself is changed in Settings.
+  const [showOtherLanguages, setShowOtherLanguages] = useState(false);
+  const { shown: langTracks, hidden } = useMemo(
+    () =>
+      splitTracksByPreferredLanguage(
+        tracks,
+        showOtherLanguages ? [] : preferred,
+        (track) =>
+          track.imported === true ||
+          hasImportedSubTitle(track.title) ||
+          importedTitles.has(track.title ?? "") ||
+          track.id === selectedId ||
+          track.secondary === true,
+      ),
+    [tracks, preferred, showOtherLanguages, importedTitles, selectedId],
+  );
   const groups = useMemo(() => groupByLang(langTracks), [langTracks]);
   const secondary = useMemo(() => tracks.find((track) => track.secondary) ?? null, [tracks]);
   const visible = useMemo(() => {
@@ -126,7 +133,7 @@ export function BpPlayerSubtitles(props: BpPlayerSubtitlesProps) {
       });
       if (typeof path !== "string") return;
       const name = path.split(/[\\/]/).pop() || t("Local subtitle");
-      if ((await onAddSubtitle(path, undefined, name)) === false) {
+      if ((await onAddSubtitle(path, undefined, name, { imported: true })) === false) {
         setLocalError(t("Couldn't load that subtitle file. Try another."));
         return;
       }
@@ -295,7 +302,9 @@ export function BpPlayerSubtitles(props: BpPlayerSubtitlesProps) {
               />
               {visible.map((track) => {
                 const imported =
-                  hasImportedSubTitle(track.title) || importedTitles.has(track.title ?? "");
+                  track.imported ||
+                  hasImportedSubTitle(track.title) ||
+                  importedTitles.has(track.title ?? "");
                 const badges = tagsOf(track, t);
                 if (imported) badges.unshift(t("Yours"));
                 if (best?.track.id === track.id) badges.unshift(t("Best match"));
@@ -335,6 +344,22 @@ export function BpPlayerSubtitles(props: BpPlayerSubtitlesProps) {
                 <p className={NOTE}>
                   {t("No tracks match these filters. Try toggling HI/SDH or Forced.")}
                 </p>
+              )}
+              {hidden.length > 0 && (
+                <Row>
+                  <span className={MUTED}>
+                    {t("{count} hidden by Subtitle languages in Settings", {
+                      count: hidden.length,
+                    })}
+                  </span>
+                  <Chip
+                    label={t("Show all")}
+                    onPress={() => {
+                      setShowOtherLanguages(true);
+                      setActiveLang(ALL);
+                    }}
+                  />
+                </Row>
               )}
             </>
           )}

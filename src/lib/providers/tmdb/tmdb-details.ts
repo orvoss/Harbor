@@ -68,6 +68,7 @@ export type Episode = {
   runtime: number | null;
   voteAverage: number | null;
   imdbRating?: number | null;
+  absoluteNumber?: number;
 };
 
 export type ExtraVideo = {
@@ -89,6 +90,7 @@ export type TmdbDetail = {
   imdbId: string | null;
   title: string;
   originalTitle: string;
+  altTitles?: string[];
   tagline: string;
   overview: string;
   poster?: string;
@@ -352,9 +354,11 @@ export async function tmdbDetails(
     kind === "tv" ? [...videos, ...seasonVideos.map((entry) => entry.video)] : videos;
   const chosenVideos =
     kind === "tv"
-      ? mergeTrailerVideoGroups(
-          sortTrailerVideos(pickTrailerVideos(seasonVideos.map((entry) => entry.video))),
-          sortTrailerVideos(pickTrailerVideos(videos)),
+      ? sortTrailerVideos(
+          mergeTrailerVideoGroups(
+            pickTrailerVideos(videos),
+            pickTrailerVideos(seasonVideos.map((entry) => entry.video)),
+          ),
         )
       : sortTrailerVideos(pickTrailerVideos(videos));
   const trailerVideos: ExtraVideo[] = chosenVideos.map((video) => {

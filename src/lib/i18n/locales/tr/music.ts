@@ -15,6 +15,13 @@ import musicPlaylists from "./music-playlists";
 import musicPossible from "./music-possible";
 import musicLegal from "./music-legal";
 const music: Record<string, string> = {
+  "music.connections.diagnosticsHelp":
+    "Sorun giderme için mevcut oynatma bilgilerini ve son tanılama olaylarını kopyalayın.",
+  "music.recovery.copyDiagnostics": "Oynatma tanılamasını kopyala",
+  "music.recovery.diagnosticsCopied": "Oynatma tanılaması kopyalandı.",
+  "music.recovery.diagnosticsFailed":
+    "Tanılama kopyalanamadı. Aşağıda rapor görünürse elle kopyalayın.",
+  "music.recovery.diagnosticsCollecting": "Oynatma tanılaması toplanıyor...",
   "music.xxl.newer": "Daha yeni sınıf",
   "music.xxl.older": "Daha eski sınıf",
   ...musicMiku,
@@ -294,6 +301,7 @@ const music: Record<string, string> = {
   "music.tab.forYou": "Senin için",
   "music.tab.explore": "Keşfet",
   "music.tab.library": "Kitaplık",
+  "music.tab.sources": "Kaynaklar",
   "music.search.scopeAll": "Tüm kaynaklar",
   "music.hero.startCta": "Kaynakları yönet",
   "music.footer.sourceCount": "{total} kaynaktan {connected} tanesi bağlı",
@@ -493,6 +501,7 @@ const music: Record<string, string> = {
   "Lyrics earlier": "Sözler daha erken",
   "Lyrics later": "Sözler daha geç",
   "Finding lyrics": "Şarkı sözleri aranıyor",
+  "Unsynced lyrics": "Eşzamanlanmamış şarkı sözleri",
   "No lyrics for this track": "Bu parça için söz yok",
   Karaoke: "Karaoke",
   Fullscreen: "Tam ekran",

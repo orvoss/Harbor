@@ -625,6 +625,8 @@ const catalog11: Record<string, string> = {
   "Share collection": "Udostępnij kolekcję",
   "Share diagnostics": "Udostępnij dane diagnostyczne",
   "Share list": "Udostępnij listę",
+  "Needs Share watch activity on and a public profile.":
+    "Wymaga włączonego udostępniania aktywności oglądania i publicznego profilu.",
   "Share live watching status": "Udostępniaj bieżący stan oglądania",
   "Share profile": "Udostępnij profil",
   "Share something with {group}": "Udostępnij coś w grupie {group}",
@@ -698,6 +700,7 @@ const catalog11: Record<string, string> = {
   "Show MDBList score on cards": "Pokazuj ocenę MDBList na kartach",
   "Show Metacritic score on cards": "Pokazuj ocenę Metacritic na kartach",
   "Show More info button": "Pokaż przycisk „Więcej informacji”",
+  "Show addon names": "Pokazuj nazwy dodatków",
   "Show P2P status chip": "Pokazuj znacznik stanu P2P",
   "Show P2P status overlay": "Pokaż nakładkę stanu P2P",
   "Show Playlists tab": "Pokaż kartę Playlisty",

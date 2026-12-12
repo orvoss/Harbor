@@ -120,6 +120,29 @@ test("saved official relay URLs migrate while custom relays and disabled setting
   }
 });
 
+test("stored local subtitle folders preserve exact paths and reject non-string values", () => {
+  const f = fixture();
+  const folder = "/media/أفلام/字幕 ";
+  f.data.set("harbor.settings", f.complete({ localSubtitleFolder: folder }));
+  assert.equal(f.settings.loadStoredSettings().localSubtitleFolder, folder);
+  for (const value of [undefined, null, 100, ["folder"]]) {
+    f.data.set("harbor.settings", f.complete({ localSubtitleFolder: value }));
+    assert.equal(f.settings.loadStoredSettings().localSubtitleFolder, "");
+  }
+});
+
+test("stored local subtitle pop-up positions preserve supported values and default to top", () => {
+  const f = fixture();
+  for (const value of ["center", "top", "top-left", "top-right"]) {
+    f.data.set("harbor.settings", f.complete({ localSubtitleToastPosition: value }));
+    assert.equal(f.settings.loadStoredSettings().localSubtitleToastPosition, value);
+  }
+  for (const value of [undefined, null, 10, "bottom-left"]) {
+    f.data.set("harbor.settings", f.complete({ localSubtitleToastPosition: value }));
+    assert.equal(f.settings.loadStoredSettings().localSubtitleToastPosition, "top");
+  }
+});
+
 test("unchanged self-contained settings and image priorities reuse their cached values", () => {
   const f = fixture();
   f.data.set("harbor.settings", f.complete({ tmdbImageLangs: ["Arabic", "Original", "English"] }));
@@ -160,6 +183,29 @@ test("uncached legacy seek defaults remain live when their separate values chang
     f.data.set("harbor.seek-step.back", "30");
     assert.equal(f.settings.loadStoredSettings().seekBackStepSec, 30);
   }
+});
+
+test("one malformed language or webhook entry keeps the rest of the saved settings", () => {
+  const f = fixture();
+  f.data.set(
+    "harbor.settings",
+    f.complete({
+      seekForwardStepSec: 15,
+      preferredSubLangs: ["en", null, 7, "el"],
+      preferredAudioLangs: ["ja", null],
+      webhookRules: [null, "rule", { id: "kept", channels: { discord: true } }],
+    }),
+  );
+  const loaded = f.settings.loadStoredSettings();
+  assert.equal(loaded.seekForwardStepSec, 15);
+  assert.deepEqual(loaded.preferredSubLangs, ["English", "Greek"]);
+  assert.deepEqual(loaded.preferredAudioLangs, ["Japanese"]);
+  assert.deepEqual(
+    loaded.webhookRules.map((rule) => [rule.id, rule.channels]),
+    [["kept", { discord: true, telegram: false, desktop: false }]],
+  );
+  f.data.set("harbor.settings", f.complete({ seekForwardStepSec: 15, preferredSubLangs: "en" }));
+  assert.equal(f.settings.loadStoredSettings().seekForwardStepSec, 15);
 });
 
 test("unfinished playlist migration rechecks current lists and retries failed adoption", () => {

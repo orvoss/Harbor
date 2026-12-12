@@ -1,6 +1,10 @@
+import readerTools from "./zh/reader-tools";
 import seekSteps from "./zh/seek-steps";
+import episodeHeatmap from "./zh/episode-heatmap";
 import reviews from "./zh/reviews";
 import playOrders from "./zh/play-orders";
+import pickerModern from "./zh/picker-modern";
+import hdrAuto from "./zh/hdr-auto";
 import gameRomLibrary from "./zh/game-rom-library";
 import gameNotes from "./zh/game-notes";
 import gameLibraryRefinements from "./zh/game-library-refinements";
@@ -69,6 +73,7 @@ import gameCompanion from "./zh/game-companion";
 import gameWow from "./zh/game-wow";
 import gameSearch from "./zh/game-search";
 import mediaStart from "./zh/media-start";
+import christmas from "./zh/christmas";
 import spooktober from "./zh/spooktober";
 import listenTogether from "./zh/listen-together";
 import music from "./zh/music";
@@ -103,6 +108,7 @@ import plugins from "./zh/plugins";
 import brands from "./zh/brands";
 import bpSports from "./zh/bp-sports";
 import queueBasket from "./zh/queue-basket";
+import smartPicture from "./zh/smart-picture";
 import liveWeb from "./zh/live-web";
 
 import nytTv from "./zh/nyt-tv";
@@ -115,6 +121,7 @@ const zh: Record<string, string> = {
   "Show content ratings?": "显示内容分级？",
   "Age ratings and content notes when playback starts.": "在播放开始时显示年龄分级和内容提示。",
   ...gameCommunity,
+  ...episodeHeatmap,
   ...torrentDialog,
   "nav.games": "游戏",
   "games.explore": "探索",
@@ -266,7 +273,10 @@ const zh: Record<string, string> = {
   "games.cache.price": "打开 Steam 查看当前价格。",
   ...mediaStart,
   ...spooktober,
+  ...christmas,
   ...videoCast,
+  ...castStudio,
+  ...externalAudio,
   ...music,
   ...contextActionsFallback,
 
@@ -367,8 +377,11 @@ const zh: Record<string, string> = {
   ...gameRomLibrary,
   ...gameNotes,
   ...playOrders,
+  ...pickerModern,
+  ...hdrAuto,
   ...reviews,
   ...queueBasket,
+  ...smartPicture,
   ...liveWeb,
   ...seekSteps,
   "Refract sync": "Refract 同步",
@@ -422,7 +435,10 @@ const zh: Record<string, string> = {
   "Refract could not confirm the watchlist change. Try again.":
     "Refract 无法确认观看列表的更改，请重试。",
   "Refract HTTP {status}": "Refract HTTP {status}",
+  ...readerTools,
 };
 
 export default zh;
 import videoCast from "./zh/video-cast";
+import castStudio from "./zh/cast-studio";
+import externalAudio from "./zh/external-audio";

@@ -8,8 +8,8 @@ const settingsFill: Record<string, string> = {
   "5 min": "5 min",
   "A community subtitle source. Off until you add your Subsource API key.":
     "Une source communautaire de sous-titres. Désactivée tant que vous n’avez pas ajouté votre clé API Subsource.",
-  "A fast community subtitle index. Off by default; turn it on for extra coverage on newer or niche releases.":
-    "Un index communautaire rapide de sous-titres. Désactivé par défaut, activez-le pour mieux couvrir les sorties récentes ou de niche.",
+  "Search the Wyzie community subtitle index. Requires an API key.":
+    "Recherchez dans l’index communautaire de sous-titres Wyzie. Nécessite une clé API.",
   "A good correction only has to be found once. Harbor can share verified fixes so the next person with the same file and subtitle gets an instant result. Records are keyed by salted fingerprints, never your files or anything personal.":
     "Une bonne correction ne doit être trouvée qu’une seule fois. Harbor peut partager les correctifs vérifiés afin que la prochaine personne utilisant le même fichier et les mêmes sous-titres obtienne un résultat instantané. Les enregistrements sont associés à des empreintes salées, jamais à vos fichiers ni à des données personnelles.",
   "A large multi-language subtitle database. Off until you add your free SUBDL API key.":
@@ -442,8 +442,6 @@ const settingsFill: Record<string, string> = {
   "When you reopen a show you were already browsing, jump straight back to your spot (usually the episode list) instead of starting at the top. The jump happens before the page shows, so there is no flash.":
     "Lorsque vous rouvrez une série que vous aviez déjà parcourue, revenez directement là où vous en étiez (généralement la liste des épisodes) au lieu de repartir du haut. Le repositionnement s’effectue avant l’affichage de la page, sans aucun clignotement.",
   "Where it shows": "Où cela s’affiche",
-  "While beta updates are on, Harbor offers the newest build again on its next check. Turn beta updates off above to stay on an earlier one.":
-    "Tant que les mises à jour bêta sont activées, Harbor vous proposera à nouveau la version la plus récente lors de sa prochaine vérification. Désactivez les mises à jour bêta ci-dessus pour conserver une version antérieure.",
   "Who keeps the lights on, what Harbor is built on, and where to put money if you want to.":
     "Qui fait vivre Harbor, les technologies sur lesquelles il repose et où faire un don si vous le souhaitez.",
   "Who keeps this running": "Qui fait tourner tout ça",

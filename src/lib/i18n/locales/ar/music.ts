@@ -15,6 +15,12 @@ import musicPlaylists from "./music-playlists";
 import musicPossible from "./music-possible";
 import musicLegal from "./music-legal";
 const music: Record<string, string> = {
+  "music.connections.diagnosticsHelp":
+    "انسخ معلومات التشغيل الحالية وأحداث التشخيص الأخيرة لاستكشاف الأخطاء وإصلاحها.",
+  "music.recovery.copyDiagnostics": "نسخ بيانات تشخيص التشغيل",
+  "music.recovery.diagnosticsCopied": "تم نسخ بيانات تشخيص التشغيل.",
+  "music.recovery.diagnosticsFailed": "تعذر نسخ بيانات التشخيص. إذا ظهر تقرير أدناه، فانسخه يدويًا.",
+  "music.recovery.diagnosticsCollecting": "جارٍ جمع بيانات تشخيص التشغيل...",
   "music.xxl.newer": "دفعة أحدث",
   "music.xxl.older": "دفعة أقدم",
   ...musicMiku,
@@ -288,6 +294,7 @@ const music: Record<string, string> = {
   "music.tab.forYou": "لك",
   "music.tab.explore": "استكشف",
   "music.tab.library": "المكتبة",
+  "music.tab.sources": "المصادر",
   "music.search.scopeAll": "كل المصادر",
   "music.hero.startCta": "إدارة المصادر",
   "music.footer.sourceCount": "تم ربط {connected} من {total}",
@@ -481,6 +488,7 @@ const music: Record<string, string> = {
   "Lyrics earlier": "تقديم الكلمات",
   "Lyrics later": "تأخير الكلمات",
   "Finding lyrics": "جارٍ البحث عن الكلمات",
+  "Unsynced lyrics": "كلمات غير متزامنة",
   "No lyrics for this track": "لا توجد كلمات لهذه الأغنية",
   Karaoke: "كاريوكي",
   Fullscreen: "ملء الشاشة",

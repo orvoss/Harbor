@@ -12,6 +12,7 @@ export type HomeRowCustomization = {
   playButtonSquare?: boolean;
   secondaryMoreInfo?: boolean;
   cwTop?: boolean;
+  addonNames?: boolean;
 };
 
 export function applyHomeRowCustomization(
@@ -37,6 +38,16 @@ export function applyHomeRowCustomization(
     if (!orderedKeys.has(r.key)) ordered.push(r);
   }
   return ordered;
+}
+
+/** Rows on Home for a while lead a saved order that does not name them, for display only. */
+export function leadWithUnplacedRows(
+  custom: HomeRowCustomization,
+  rows: HomeRow[],
+): HomeRowCustomization {
+  if (custom.order.length === 0) return custom;
+  const unplaced = rows.map((row) => row.key).filter((key) => !custom.order.includes(key));
+  return unplaced.length > 0 ? { ...custom, order: [...unplaced, ...custom.order] } : custom;
 }
 
 export function isRowHidden(custom: HomeRowCustomization, key: string): boolean {
@@ -71,6 +82,24 @@ export function moveRow(
   const next = order.slice();
   [next[idx], next[target]] = [next[target], next[idx]];
   return { ...custom, order: next };
+}
+
+/** Moves a row as Home shows it; a leading row is saved only once a move reaches it. */
+export function moveShownRow(
+  saved: HomeRowCustomization,
+  leadRows: HomeRow[],
+  rows: HomeRow[],
+  key: string,
+  delta: -1 | 1,
+): HomeRowCustomization {
+  const shown = leadWithUnplacedRows(saved, leadRows);
+  const moved = moveRow(shown, rows, key, delta);
+  if (moved === shown) return saved;
+  const neighbour = moved.order[moved.order.indexOf(key) - delta];
+  const leading = shown.order.filter(
+    (k) => !saved.order.includes(k) && k !== key && k !== neighbour,
+  );
+  return { ...saved, order: moved.order.filter((k) => !leading.includes(k)) };
 }
 
 export function toggleRowHidden(custom: HomeRowCustomization, key: string): HomeRowCustomization {
@@ -118,6 +147,22 @@ export function toggleCwTop(custom: HomeRowCustomization): HomeRowCustomization 
   return { ...custom, cwTop: !custom.cwTop };
 }
 
+export function toggleAddonNames(custom: HomeRowCustomization): HomeRowCustomization {
+  return { ...custom, addonNames: !custom.addonNames };
+}
+
+/** The addon name to show beside a row's title, or null when there is nothing to add. */
+export function homeRowAddonLabel(
+  row: Pick<HomeRow, "addonName">,
+  title: string,
+  show: boolean,
+): string | null {
+  const name = row.addonName?.trim();
+  if (!show || !name) return null;
+  // "Trakt Trending" from the addon "Trakt" already says where it comes from.
+  return title.toLowerCase().includes(name.toLowerCase()) ? null : name;
+}
+
 export function addListRow(custom: HomeRowCustomization, listId: string): HomeRowCustomization {
   const cur = custom.listRows ?? [];
   if (cur.includes(listId)) return custom;
@@ -141,5 +186,6 @@ export function resetHomeRows(): HomeRowCustomization {
     playButtonSquare: false,
     secondaryMoreInfo: false,
     cwTop: false,
+    addonNames: false,
   };
 }

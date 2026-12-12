@@ -1,10 +1,13 @@
+import { startDmPresence } from "@/lib/social/dm-presence";
+import { useScreensaverActive } from "@/lib/screensaver/state";
 import { DmUnreadBadge } from "@/components/dm/dm-unread-badge";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Minus, SquarePen, X } from "lucide-react";
+import { Minus, SquarePen, Settings2, X } from "lucide-react";
 import harborMarkUrl from "@/assets/harbor-logo-test.svg";
 import { useT } from "@/lib/i18n";
-import { subscribeAuthor } from "@/lib/theme-auth";
+import { captureSessionScope, subscribeAuthor } from "@/lib/theme-auth";
+import { isAmbientVideo } from "@/lib/ambient-video";
 import { openDmConversation } from "@/lib/social/dm-store";
 import {
   refreshDm,
@@ -27,6 +30,8 @@ import { DmAvatar } from "./dm-avatar";
 import { DmInbox } from "./dm-inbox";
 import { DmNewMessage } from "./dm-new-message";
 import { DmThread } from "./dm-thread";
+import { DmSettings } from "./dm-settings";
+import { useDmAppearance } from "@/lib/social/dm-appearance";
 
 const GLASS_CSS = `
 .harbor-dm-glass {
@@ -108,14 +113,20 @@ const TOAST_MS = 6_500;
  * Detect actual media playback so the launcher can get out of the player's way.
  * Listening in the capture phase catches every <video> the app mounts, including
  * ones created after this component. The poll is a fallback for players that
- * swap sources without firing play/pause on the document.
+ * swap sources without firing play/pause on the document. Background video, such
+ * as a banner's trailer, is not a player and is left out.
  */
 function usePlaybackActive(): boolean {
   const [active, setActive] = useState(false);
   useEffect(() => {
     const sync = () => {
       const videos = Array.from(document.querySelectorAll("video"));
-      setActive(videos.some((video) => !video.paused && !video.ended && video.readyState >= 2));
+      setActive(
+        videos.some(
+          (video) =>
+            !isAmbientVideo(video) && !video.paused && !video.ended && video.readyState >= 2,
+        ),
+      );
     };
     sync();
     document.addEventListener("play", sync, true);
@@ -196,6 +207,9 @@ export function DmGlyph({ size = 21 }: { size?: number }) {
 }
 
 export function DmLauncher({ playing: playerPlaying = false }: { playing?: boolean } = {}) {
+  const idle = useScreensaverActive();
+  const appearance = useDmAppearance();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const t = useT();
   const dm = useDmState();
   const mediaPlaying = usePlaybackActive();
@@ -239,16 +253,22 @@ export function DmLauncher({ playing: playerPlaying = false }: { playing?: boole
 
   const openRef = useRef(open);
   const selectedRef = useRef(selected);
-  openRef.current = open;
+  openRef.current = open && !idle;
   selectedRef.current = selected;
 
   // One poller for the whole app, owned by the launcher because it lives for the
   // entire session. It also reacts to account switches internally.
   useEffect(() => startDmPolling(), []);
+  useEffect(() => startDmPresence(), []);
 
   useEffect(() => {
     void hydrateDmPrefsFromServer();
+    // subscribeAuthor also fires when the token is renewed or the profile is edited, with the
+    // same account signed in. Only another account closes the panel.
+    let isSessionCurrent = captureSessionScope();
     return subscribeAuthor(() => {
+      if (isSessionCurrent()) return;
+      isSessionCurrent = captureSessionScope();
       setOpen(false);
       setSelected(null);
       setComposing(false);
@@ -320,13 +340,13 @@ export function DmLauncher({ playing: playerPlaying = false }: { playing?: boole
   }, [playing]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || idle) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, idle]);
 
   const openConversation = useCallback((conversationId: string) => {
     setComposing(false);
@@ -360,13 +380,17 @@ export function DmLauncher({ playing: playerPlaying = false }: { playing?: boole
         createPortal(
           <div
             role="dialog"
+            aria-hidden={idle || undefined}
+            inert={idle || undefined}
             aria-label={t("Messages")}
-            className="animate-panel-in fixed end-3 z-[220] flex w-[min(380px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-md bg-surface shadow-[0_18px_50px_-14px_rgba(0,0,0,0.65)] ring-1 ring-edge-soft"
+            className="animate-panel-in fixed end-3 z-[220] flex flex-col overflow-hidden rounded-md bg-surface shadow-[0_18px_50px_-14px_rgba(0,0,0,0.65)] ring-1 ring-edge-soft"
             style={{
+              display: idle ? "none" : undefined,
               bottom: panelBottom,
+              width: `min(${appearance.width}px, calc(100vw - 1.5rem))`,
               height: playing
-                ? "min(440px, calc(100dvh - 7rem - var(--harbor-viewport-bottom, 0px)))"
-                : `min(560px, calc(100dvh - 2rem - ${bottomBase}))`,
+                ? `min(${appearance.height}px, calc(100dvh - 7rem - var(--harbor-viewport-bottom, 0px)))`
+                : `min(${appearance.height}px, calc(100dvh - 2rem - ${bottomBase}))`,
             }}
           >
             <div className="flex shrink-0 items-center gap-1.5 border-b border-edge-soft px-3 py-2.5">
@@ -375,6 +399,16 @@ export function DmLauncher({ playing: playerPlaying = false }: { playing?: boole
               </span>
               {unread > 0 && <DmUnreadBadge count={unread} />}
               <div className="ms-auto flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen((open) => !open)}
+                  aria-label={t("Message settings")}
+                  title={t("Message settings")}
+                  aria-pressed={settingsOpen}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-elevated hover:text-ink"
+                >
+                  <Settings2 size={16} aria-hidden />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -412,35 +446,41 @@ export function DmLauncher({ playing: playerPlaying = false }: { playing?: boole
               </div>
             </div>
 
-            {selected ? (
-              <DmThread
-                conversationId={selected}
-                onBack={() => setSelected(null)}
-                onClose={() => setOpen(false)}
-              />
-            ) : composing ? (
-              <DmNewMessage
-                onPick={handlePick}
-                onCancel={() => {
-                  setComposing(false);
-                  setSelected(null);
-                }}
-              />
-            ) : (
-              <DmInbox
-                conversations={dm.conversations}
-                loading={dm.loading}
-                error={dm.error}
-                onOpen={openConversation}
-                onCompose={() => setComposing(true)}
-                onRetry={() => void refreshDm()}
-              />
-            )}
+            {settingsOpen && <DmSettings />}
+            <div className={settingsOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+              {selected ? (
+                <DmThread
+                  key={selected}
+                  visible={!settingsOpen && !idle}
+                  conversationId={selected}
+                  onBack={() => setSelected(null)}
+                  onClose={() => setOpen(false)}
+                />
+              ) : composing ? (
+                <DmNewMessage
+                  onPick={handlePick}
+                  onCancel={() => {
+                    setComposing(false);
+                    setSelected(null);
+                  }}
+                />
+              ) : (
+                <DmInbox
+                  conversations={dm.conversations}
+                  loading={dm.loading}
+                  error={dm.error}
+                  onOpen={openConversation}
+                  onCompose={() => setComposing(true)}
+                  onRetry={() => void refreshDm()}
+                />
+              )}
+            </div>
           </div>,
           document.body,
         )}
 
       {toast &&
+        !idle &&
         createPortal(
           <div
             key={toast.key}
