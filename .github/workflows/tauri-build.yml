@@ -127,11 +127,11 @@ jobs:
             mv ffprobe.exe "ffprobe-${TARGET}${EXT}"
           elif [[ "$TARGET" == *"apple"* ]]; then
             if [[ "$TARGET" == *"aarch64"* ]]; then
-              curl --retry 6 --retry-delay 4 --retry-all-errors -L "https://www.osxexperts.net/ffmpeg6arm.zip" -o ffmpeg.zip
-              curl --retry 6 --retry-delay 4 --retry-all-errors -L "https://www.osxexperts.net/ffprobe6arm.zip" -o ffprobe.zip
+              curl --retry 6 --retry-delay 4 --retry-all-errors -L "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip" -o ffmpeg.zip
+              curl --retry 6 --retry-delay 4 --retry-all-errors -L "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip" -o ffprobe.zip
             else
-              curl --retry 6 --retry-delay 4 --retry-all-errors -L "https://www.osxexperts.net/ffmpeg6intel.zip" -o ffmpeg.zip
-              curl --retry 6 --retry-delay 4 --retry-all-errors -L "https://www.osxexperts.net/ffprobe6intel.zip" -o ffprobe.zip
+              curl --retry 6 --retry-delay 4 --retry-all-errors -L "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip" -o ffmpeg.zip
+              curl --retry 6 --retry-delay 4 --retry-all-errors -L "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffprobe.zip" -o ffprobe.zip
             fi
             unzip ffmpeg.zip
             unzip ffprobe.zip
