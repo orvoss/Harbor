@@ -1,0 +1,91 @@
+name: macOS Release
+
+# Fork-only. Builds with upstream's tauri-build.yml and publishes the Apple silicon updater archive
+# to this fork's v<version> release, adding darwin-aarch64 to its latest.json for in-app updates.
+# Run it with `--ref beta-branch`: a reusable workflow builds the caller's commit, so dispatching
+# (not workflow_call from the sync job) is what makes it build the freshly merged branch head.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag override (defaults to v<version> from tauri.conf.json)
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/tauri-build.yml
+    secrets: inherit
+
+  publish:
+    name: Publish macOS (Apple silicon) update
+    needs: build
+    # Other matrix legs (Windows, Linux, Intel) may fail without affecting the Apple silicon artifact.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: fork-release-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the Apple silicon bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: harbor-macOS-AppleSilicon
+          path: mac
+
+      - name: Publish to the release and merge latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")"
+          TAG="${TAG_INPUT:-v${VERSION}}"
+          ARCHIVE="$(find mac -name "Harbor_${VERSION}_aarch64.app.tar.gz" -print -quit)"
+          test -n "$ARCHIVE" || { echo "::error::No Harbor_${VERSION}_aarch64.app.tar.gz in the artifact"; exit 1; }
+          test -s "$ARCHIVE.sig" || { echo "::error::$ARCHIVE has no updater signature; is TAURI_SIGNING_PRIVATE_KEY set?"; exit 1; }
+
+          STAGE="$RUNNER_TEMP/stage"
+          mkdir -p "$STAGE"
+          ASSET="Harbor_${VERSION}_macos_aarch64.app.tar.gz"
+          cp "$ARCHIVE" "$STAGE/$ASSET"
+          DMG="$(find mac -name "Harbor_${VERSION}_aarch64.dmg" -print -quit)"
+          if [ -n "$DMG" ]; then cp "$DMG" "$STAGE/Harbor_${VERSION}_macos_aarch64.dmg"; fi
+
+          SIG="$(tr -d '\n' < "$ARCHIVE.sig")" \
+          URL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET}" \
+          VERSION="$VERSION" OUT="$STAGE/latest.json" \
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync(process.env.OUT, JSON.stringify({
+              version: process.env.VERSION,
+              notes: `Harbor ${process.env.VERSION}`,
+              pub_date: new Date().toISOString(),
+              platforms: { "darwin-aarch64": { signature: process.env.SIG, url: process.env.URL } },
+            }, null, 2) + "\n");
+          '
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release download "$TAG" --repo "$REPO" --pattern latest.json --output "$RUNNER_TEMP/existing.json" --clobber || true
+            node scripts/fork-merge-latest.mjs "$RUNNER_TEMP/existing.json" "$STAGE/latest.json"
+            gh release upload "$TAG" "$STAGE"/* --repo "$REPO" --clobber
+            gh release edit "$TAG" --repo "$REPO" --latest
+          else
+            node scripts/fork-merge-latest.mjs "" "$STAGE/latest.json"
+            gh release create "$TAG" "$STAGE"/* --repo "$REPO" \
+              --title "Harbor v${VERSION}" \
+              --notes "Builds of HarborCommunity/Harbor from this fork, with signed in-app auto-updates." \
+              --latest
+          fi
+          cat "$STAGE/latest.json"

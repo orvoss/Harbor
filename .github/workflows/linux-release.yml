@@ -274,6 +274,9 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Keep the macOS entry macos-release.yml may already have added for this version.
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --output "$RUNNER_TEMP/existing.json" --clobber || true
+            node scripts/fork-merge-latest.mjs "$RUNNER_TEMP/existing.json" "${STAGE_DIR}/latest.json"
             gh release upload "$TAG" "${STAGE_DIR}"/* --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest
           else
