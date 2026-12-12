@@ -25,29 +25,44 @@ jobs:
     uses: ./.github/workflows/tauri-build.yml
     secrets: inherit
 
+  # Only the Apple silicon leg matters here. `needs: build` would wait for every matrix leg,
+  # including the Intel one whose Homebrew step can hang for its full timeout, so this job runs
+  # alongside the build, waits for that one leg, then cancels the rest of the run.
   publish:
     name: Publish macOS (Apple silicon) update
-    needs: build
-    # Other matrix legs (Windows, Linux, Intel) may fail without affecting the Apple silicon artifact.
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
-    concurrency:
-      group: fork-release-publish
-      cancel-in-progress: false
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.run_id }}
+      REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Wait for the Apple silicon build
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 140); do
+            state="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=50" \
+              --jq '[.jobs[] | select(.name | test("macOS-AppleSilicon"))][0] | "\(.status) \(.conclusion)"' || true)"
+            case "$state" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::Apple silicon build finished as: $state"; exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "::error::Timed out waiting for the Apple silicon build"
+          exit 1
+
       - name: Download the Apple silicon bundle
-        uses: actions/download-artifact@v4
-        with:
-          name: harbor-macOS-AppleSilicon
-          path: mac
+        run: gh run download "$RUN_ID" --repo "$REPO" --name harbor-macOS-AppleSilicon --dir mac
 
       - name: Publish to the release and merge latest.json
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG_INPUT: ${{ inputs.tag }}
-          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")"
@@ -89,3 +104,8 @@ jobs:
               --latest
           fi
           cat "$STAGE/latest.json"
+
+      # The Windows, Linux and Intel legs of upstream's build matrix are unused by this fork.
+      - name: Stop the unused builds
+        if: always()
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
