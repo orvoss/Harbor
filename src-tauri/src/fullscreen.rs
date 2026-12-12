@@ -70,6 +70,19 @@ fn window_is_fullscreen(main: &tauri::WebviewWindow) -> bool {
     main.is_fullscreen().unwrap_or(false)
 }
 
+#[cfg(target_os = "linux")]
+fn is_wayland() -> bool {
+    use gtk::prelude::*;
+    gtk::gdk::Display::default()
+        .map(|d| d.type_().name().contains("Wayland"))
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_wayland() -> bool {
+    false
+}
+
 fn exit_native_fullscreen(main: &tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if !main.is_fullscreen().unwrap_or(true) {
@@ -178,6 +191,12 @@ fn exit_fullscreen(
     if let Some(saved) = saved {
         if saved.maximized {
             let _ = main.maximize();
+        } else if is_wayland() {
+            // xdg-shell compositors restore the pre-fullscreen size themselves and
+            // ignore client positioning. Forcing the saved physical size here races
+            // that configure (and mis-scales it under fractional scaling), leaving
+            // the webview offset with a dead strip and unresponsive window controls
+            // on tiling compositors such as Hyprland.
         } else if let Some(geo) = saved.geometry {
             let _ = main.set_size(tauri::PhysicalSize {
                 width: geo.w,
